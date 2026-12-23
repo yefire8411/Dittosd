@@ -7574,6 +7574,18 @@ LRESULT CQPasteWnd::OnDpiChanged(WPARAM wParam, LPARAM lParam)
 
 	//RECT* const prcNewWindow = (RECT*)lParam;
 	CRect r(*(RECT*)lParam);
+	{
+		HMONITOR hMon = ::MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST);
+		MONITORINFO mi = {};
+		mi.cbSize = sizeof(mi);
+		if (hMon != NULL && ::GetMonitorInfo(hMon, &mi))
+		{
+			int maxW = max(320, (int)(mi.rcWork.Width() * 0.65));
+			int maxH = max(300, (int)(mi.rcWork.Height() * 0.75));
+			if (r.Width() > maxW) r.right = r.left + maxW;
+			if (r.Height() > maxH) r.bottom = r.top + maxH;
+		}
+	}
 	if (CGetSetOptions::m_bEnsureEntireWindowCanBeSeen)
 	{
 		EnsureWindowVisible(&r);

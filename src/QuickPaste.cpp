@@ -14,6 +14,30 @@ static char THIS_FILE[]=__FILE__;
 
 #define ID_QPASTE_WND			0x1001
 
+static void ClampQuickPasteRectToWorkArea(CRect& rc)
+{
+	HMONITOR hMon = ::MonitorFromRect(&rc, MONITOR_DEFAULTTONEAREST);
+	MONITORINFO mi = {};
+	mi.cbSize = sizeof(mi);
+	CRect rcWork(0, 0, ::GetSystemMetrics(SM_CXSCREEN), ::GetSystemMetrics(SM_CYSCREEN));
+	if (hMon != NULL && ::GetMonitorInfo(hMon, &mi))
+	{
+		rcWork = mi.rcWork;
+	}
+
+	int maxW = max(320, (int)(rcWork.Width() * 0.65));
+	int maxH = max(300, (int)(rcWork.Height() * 0.75));
+	int w = rc.Width();
+	int h = rc.Height();
+	if (w > maxW) w = maxW;
+	if (h > maxH) h = maxH;
+	if (w < 240) w = 240;
+	if (h < 200) h = 200;
+
+	rc.right = rc.left + w;
+	rc.bottom = rc.top + h;
+}
+
 //////////////////////////////////////////////////////////////////////
 // Construction/Destruction
 //////////////////////////////////////////////////////////////////////
@@ -138,6 +162,7 @@ void CQuickPaste::ShowQPasteWnd(CWnd *pParent, bool bAtPrevPos, bool bFromKeyboa
 
 		if (IsWindow(m_pwndPaste->m_hWnd))
 		{
+			m_pwndPaste->m_DittoWindow.m_dpi.Invalidate();
 			csSize.cx = m_pwndPaste->m_DittoWindow.m_dpi.Scale(csSize.cx);
 			csSize.cy = m_pwndPaste->m_DittoWindow.m_dpi.Scale(csSize.cy);
 		}
@@ -203,6 +228,13 @@ void CQuickPaste::ShowQPasteWnd(CWnd *pParent, bool bAtPrevPos, bool bFromKeyboa
 
 	bool forceMoveWindow = m_forceResizeOnNextShow;
 
+	CRect rcBeforeClamp = crRect;
+	ClampQuickPasteRectToWorkArea(crRect);
+	if (crRect != rcBeforeClamp)
+	{
+		forceMoveWindow = true;
+	}
+
 	if(CGetSetOptions::m_bEnsureEntireWindowCanBeSeen)
 	{
 		if(EnsureWindowVisible(&crRect))
@@ -251,6 +283,7 @@ void CQuickPaste::ShowQPasteWnd(CWnd *pParent, bool bAtPrevPos, bool bFromKeyboa
 			{
 				crRect.right = crRect.left + m_pwndPaste->m_DittoWindow.m_dpi.Scale(crRect.Width());
 				crRect.bottom = crRect.top + m_pwndPaste->m_DittoWindow.m_dpi.Scale(crRect.Height());
+				ClampQuickPasteRectToWorkArea(crRect);
 
 				if (CGetSetOptions::m_bEnsureEntireWindowCanBeSeen)
 				{
@@ -272,6 +305,7 @@ void CQuickPaste::ShowQPasteWnd(CWnd *pParent, bool bAtPrevPos, bool bFromKeyboa
 			{
 				crRect.right = crRect.left + m_pwndPaste->m_DittoWindow.m_dpi.Scale(crRect.Width());
 				crRect.bottom = crRect.top + m_pwndPaste->m_DittoWindow.m_dpi.Scale(crRect.Height());
+				ClampQuickPasteRectToWorkArea(crRect);
 
 				if (CGetSetOptions::m_bEnsureEntireWindowCanBeSeen)
 				{
@@ -378,10 +412,18 @@ void CQuickPaste::OnScreenResolutionChange()
 		CGetSetOptions::GetQuickPastePoint(point);
 		CGetSetOptions::GetQuickPasteSize(csSize);
 
+		m_pwndPaste->m_DittoWindow.m_dpi.Invalidate();
 		csSize.cx = m_pwndPaste->m_DittoWindow.m_dpi.Scale(csSize.cx);
 		csSize.cy = m_pwndPaste->m_DittoWindow.m_dpi.Scale(csSize.cy);
 
-		m_pwndPaste->MoveWindow(point.x, point.y, csSize.cx, csSize.cy);
+		CRect rcNew(point, csSize);
+		ClampQuickPasteRectToWorkArea(rcNew);
+		if (CGetSetOptions::m_bEnsureEntireWindowCanBeSeen)
+		{
+			EnsureWindowVisible(&rcNew);
+		}
+
+		m_pwndPaste->MoveWindow(rcNew);
 	}
 	else
 	{
