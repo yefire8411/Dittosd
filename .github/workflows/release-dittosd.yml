@@ -1,0 +1,72 @@
+name: Build Dittosd Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version label (e.g. 3.25.1.0)'
+        required: false
+        default: '3.25.1.0'
+  push:
+    tags:
+      - 'v*'
+
+env:
+  SOLUTION_FILE_PATH: CP_Main_10.sln
+
+jobs:
+  build-x64:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = "${{ github.event.inputs.version }}"
+          if (-not $v) {
+            $tag = "${{ github.ref_name }}"
+            if ($tag -match '^v?(\d+\.\d+\.\d+(\.\d+)?)$') {
+              $v = $Matches[1]
+            } else {
+              $v = "3.25.1.0"
+            }
+          }
+          if ($v.Split('.').Count -eq 3) { $v = "$v.0" }
+          $vFile = $v.Replace('.', '_')
+          "VERSION_DOT=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VERSION_FILE=$vFile" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Restore NuGet packages
+        run: nuget restore ${{ env.SOLUTION_FILE_PATH }}
+
+      - name: Build Release x64
+        run: msbuild ${{ env.SOLUTION_FILE_PATH }} /p:Configuration=Release /p:Platform=x64 /m
+
+      - name: Stamp executable version
+        shell: pwsh
+        run: |
+          DittoSetup\rcedit-x64 Release64\Ditto.exe --set-file-version ${{ env.VERSION_DOT }} --set-product-version ${{ env.VERSION_DOT }}
+
+      - name: Build Inno Setup Installer
+        uses: Minionguyjpro/Inno-Setup-Action@v1.2.7
+        with:
+          path: DittoSetup\DittoSetup_10.iss
+
+      - name: Build Portable ZIP
+        shell: cmd
+        run: DittoSetup\BuildPortableZIP.bat "DittosdPortable_%VERSION_FILE%" bit64
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dittosd-x64-${{ env.VERSION_DOT }}
+          path: |
+            Release64\Ditto.exe
+            DittoSetup\output\*.exe
+            DittoSetup\output\*.zip

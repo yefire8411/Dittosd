@@ -1,4 +1,4 @@
-// MainFrm.cpp : implementation of the CMainFrame class
+﻿// MainFrm.cpp : implementation of the CMainFrame class
 //
 
 #include "stdafx.h"
@@ -81,6 +81,10 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_COMMAND(ID_FIRST_DELETEALLNONUSEDCLIPS, &CMainFrame::OnFirstDeleteallnonusedclips)
 	ON_MESSAGE(WM_PASTE_CLIP, OnPasteClip)
 	ON_MESSAGE(WM_EDIT_CLIP, OnEditClip)
+	ON_MESSAGE(WM_QUICKTAP_TRIGGER, OnQuickTapTrigger)
+	ON_MESSAGE(WM_QUICKTAP_ACTION, OnQuickTapAction)
+	ON_MESSAGE(WM_QUICKTAP_CLOSE, OnQuickTapClose)
+	ON_COMMAND_RANGE(ID_QUICKTAP_ENABLE, ID_QUICKTAP_IMGFILE_AS_PATH, OnQuickTapCommand)
 
 	ON_WM_SETFOCUS()
 END_MESSAGE_MAP()
@@ -184,6 +188,13 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
 
     m_thread.Start(this);
 
+    m_quickTapPopup.CreatePopup(this);
+    m_quickTapPopup.SetHook(&m_quickTapHook);
+    m_quickTapHook.SetEnabled(CGetSetOptions::GetQuickTapEnabled() != FALSE);
+    m_quickTapHook.SetTriggerKey(CGetSetOptions::GetQuickTapTriggerKey());
+    m_quickTapHook.Install(m_hWnd);
+    UpdateQuickTapTrayMenu();
+
     return 0;
 }
 
@@ -204,6 +215,11 @@ LRESULT CMainFrame::OnTrayNotification(WPARAM wParam, LPARAM lParam)
 	if (lParam == 0x405)
 	{
 		SetTimer(DELAYED_SHOW_DITTO_TIMER, 100, NULL);		
+	}
+
+	if (lParam == WM_RBUTTONUP)
+	{
+		UpdateQuickTapTrayMenu();
 	}
 	
 	m_trayIcon.OnTrayNotification(wParam, lParam);
@@ -1231,12 +1247,149 @@ LRESULT CMainFrame::OnOpenCloseWindow(WPARAM wParam, LPARAM lParam)
 
 void CMainFrame::OnDestroy()
 {
+	m_quickTapHook.Uninstall();
+	if (::IsWindow(m_quickTapPopup.GetSafeHwnd()))
+	{
+		m_quickTapPopup.DestroyWindow();
+	}
+
 	if (m_pEditFrameWnd)
 	{
 		m_pEditFrameWnd->DestroyWindow();
 	}
 
     CFrameWnd::OnDestroy();
+}
+
+LRESULT CMainFrame::OnQuickTapTrigger(WPARAM wParam, LPARAM /*lParam*/)
+{
+	m_quickTapPopup.ShowAtCaret((long)wParam);
+	return 0;
+}
+
+LRESULT CMainFrame::OnQuickTapAction(WPARAM wParam, LPARAM /*lParam*/)
+{
+	m_quickTapPopup.HandleAction(wParam);
+	return 0;
+}
+
+LRESULT CMainFrame::OnQuickTapClose(WPARAM /*wParam*/, LPARAM /*lParam*/)
+{
+	m_quickTapPopup.HidePopup();
+	return 0;
+}
+
+void CMainFrame::UpdateQuickTapTrayMenu()
+{
+	CMenu* pSubMenu = m_trayIcon.GetMenu().GetSubMenu(0);
+	if (pSubMenu == NULL)
+		return;
+
+	// Remove existing QuickTap submenu if present
+	int itemCount = pSubMenu->GetMenuItemCount();
+	for (int i = itemCount - 1; i >= 0; --i)
+	{
+		CMenu* pChild = pSubMenu->GetSubMenu(i);
+		if (pChild != NULL && pChild->GetMenuState(ID_QUICKTAP_ENABLE, MF_BYCOMMAND) != (UINT)-1)
+		{
+			pSubMenu->DeleteMenu(i, MF_BYPOSITION);
+			break;
+		}
+	}
+
+	CMenu qtMenu;
+	if (!qtMenu.CreatePopupMenu())
+		return;
+
+	const BOOL enabled = CGetSetOptions::GetQuickTapEnabled();
+	const long triggerKey = CGetSetOptions::GetQuickTapTriggerKey();
+	const BOOL textAndImageOnly = CGetSetOptions::GetQuickTapTextAndImageOnly();
+	const BOOL pastePlainText = CGetSetOptions::GetQuickTapPastePlainText();
+	const long imgFileMode = CGetSetOptions::GetQuickTapImageFilePasteMode();
+
+	qtMenu.AppendMenu(MF_STRING | (enabled ? MF_CHECKED : MF_UNCHECKED),
+		ID_QUICKTAP_ENABLE, _T("启用快贴模式"));
+	qtMenu.AppendMenu(MF_SEPARATOR);
+
+	qtMenu.AppendMenu(MF_STRING | (triggerKey == QT_KEY_SEMICOLON ? MF_CHECKED : MF_UNCHECKED),
+		ID_QUICKTAP_KEY_SEMICOLON, _T("触发键：双击 ; (分号)"));
+	qtMenu.AppendMenu(MF_STRING | (triggerKey == QT_KEY_CAPSLOCK ? MF_CHECKED : MF_UNCHECKED),
+		ID_QUICKTAP_KEY_CAPSLOCK, _T("触发键：双击 CapsLock"));
+	qtMenu.AppendMenu(MF_STRING | (triggerKey == QT_KEY_COMMA ? MF_CHECKED : MF_UNCHECKED),
+		ID_QUICKTAP_KEY_COMMA, _T("触发键：双击 , (逗号)"));
+	qtMenu.AppendMenu(MF_STRING | (triggerKey == QT_KEY_BACKTICK ? MF_CHECKED : MF_UNCHECKED),
+		ID_QUICKTAP_KEY_BACKTICK, _T("触发键：双击 ` (反引号)"));
+	qtMenu.AppendMenu(MF_STRING | (triggerKey == QT_KEY_V ? MF_CHECKED : MF_UNCHECKED),
+		ID_QUICKTAP_KEY_V, _T("触发键：双击 v"));
+	qtMenu.AppendMenu(MF_SEPARATOR);
+
+	qtMenu.AppendMenu(MF_STRING | (textAndImageOnly ? MF_CHECKED : MF_UNCHECKED),
+		ID_QUICKTAP_TEXT_IMAGE_ONLY, _T("只显示文字和图片（含图片文件）"));
+	qtMenu.AppendMenu(MF_STRING | (pastePlainText ? MF_CHECKED : MF_UNCHECKED),
+		ID_QUICKTAP_PLAIN_TEXT, _T("粘贴为纯文本（图片除外）"));
+	qtMenu.AppendMenu(MF_SEPARATOR);
+
+	qtMenu.AppendMenu(MF_STRING | (imgFileMode == 0 ? MF_CHECKED : MF_UNCHECKED),
+		ID_QUICKTAP_IMGFILE_AS_IMAGE, _T("图片文件：粘贴图片"));
+	qtMenu.AppendMenu(MF_STRING | (imgFileMode == 1 ? MF_CHECKED : MF_UNCHECKED),
+		ID_QUICKTAP_IMGFILE_AS_PATH, _T("图片文件：粘贴路径"));
+
+	UINT insertPos = (pSubMenu->GetMenuItemCount() >= 1) ? 1 : 0;
+	pSubMenu->InsertMenu(insertPos, MF_BYPOSITION | MF_POPUP | MF_STRING,
+		(UINT_PTR)qtMenu.Detach(), _T("快贴模式"));
+}
+
+void CMainFrame::OnQuickTapCommand(UINT nID)
+{
+	switch (nID)
+	{
+	case ID_QUICKTAP_ENABLE:
+	{
+		BOOL next = !CGetSetOptions::GetQuickTapEnabled();
+		CGetSetOptions::SetQuickTapEnabled(next);
+		m_quickTapHook.SetEnabled(next != FALSE);
+		if (!next)
+		{
+			m_quickTapPopup.HidePopup();
+		}
+		break;
+	}
+	case ID_QUICKTAP_KEY_SEMICOLON:
+		CGetSetOptions::SetQuickTapTriggerKey(QT_KEY_SEMICOLON);
+		m_quickTapHook.SetTriggerKey(QT_KEY_SEMICOLON);
+		break;
+	case ID_QUICKTAP_KEY_CAPSLOCK:
+		CGetSetOptions::SetQuickTapTriggerKey(QT_KEY_CAPSLOCK);
+		m_quickTapHook.SetTriggerKey(QT_KEY_CAPSLOCK);
+		break;
+	case ID_QUICKTAP_KEY_COMMA:
+		CGetSetOptions::SetQuickTapTriggerKey(QT_KEY_COMMA);
+		m_quickTapHook.SetTriggerKey(QT_KEY_COMMA);
+		break;
+	case ID_QUICKTAP_KEY_BACKTICK:
+		CGetSetOptions::SetQuickTapTriggerKey(QT_KEY_BACKTICK);
+		m_quickTapHook.SetTriggerKey(QT_KEY_BACKTICK);
+		break;
+	case ID_QUICKTAP_KEY_V:
+		CGetSetOptions::SetQuickTapTriggerKey(QT_KEY_V);
+		m_quickTapHook.SetTriggerKey(QT_KEY_V);
+		break;
+	case ID_QUICKTAP_TEXT_IMAGE_ONLY:
+		CGetSetOptions::SetQuickTapTextAndImageOnly(!CGetSetOptions::GetQuickTapTextAndImageOnly());
+		break;
+	case ID_QUICKTAP_PLAIN_TEXT:
+		CGetSetOptions::SetQuickTapPastePlainText(!CGetSetOptions::GetQuickTapPastePlainText());
+		break;
+	case ID_QUICKTAP_IMGFILE_AS_IMAGE:
+		CGetSetOptions::SetQuickTapImageFilePasteMode(0);
+		break;
+	case ID_QUICKTAP_IMGFILE_AS_PATH:
+		CGetSetOptions::SetQuickTapImageFilePasteMode(1);
+		break;
+	default:
+		break;
+	}
+	UpdateQuickTapTrayMenu();
 }
 
 void CMainFrame::OnFirstNewclip()

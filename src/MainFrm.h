@@ -9,6 +9,19 @@
 #include "DittoPopupWindow.h"
 #include "NTray.h"
 #include "EditFrameWnd.h"
+#include "QuickTapHook.h"
+#include "QuickTapPopupWnd.h"
+
+#define ID_QUICKTAP_ENABLE              34501
+#define ID_QUICKTAP_KEY_SEMICOLON       34502
+#define ID_QUICKTAP_KEY_CAPSLOCK        34503
+#define ID_QUICKTAP_KEY_COMMA           34504
+#define ID_QUICKTAP_KEY_BACKTICK        34505
+#define ID_QUICKTAP_KEY_V               34506
+#define ID_QUICKTAP_TEXT_IMAGE_ONLY     34507
+#define ID_QUICKTAP_PLAIN_TEXT          34508
+#define ID_QUICKTAP_IMGFILE_AS_IMAGE    34509
+#define ID_QUICKTAP_IMGFILE_AS_PATH     34510
 
 #define CLOSE_WINDOW_TIMER				1	
 #define HIDE_ICON_TIMER					2
@@ -58,6 +71,8 @@ public:
     #endif 
 
     CQuickPaste m_quickPaste;
+    CQuickTapHook m_quickTapHook;
+    CQuickTapPopupWnd m_quickTapPopup;
     //CSystemTray m_TrayIcon;
 	CTrayNotifyIcon m_trayIcon;
     ULONG m_ulCopyGap;
@@ -94,6 +109,7 @@ public:
 
     void ShowEditWnd(CClipIDs &Ids);
     CEditFrameWnd* m_pEditFrameWnd;
+    void UpdateQuickTapTrayMenu();
 
 
     // Generated message map functions
@@ -153,5 +169,9 @@ DECLARE_MESSAGE_MAP()public:
 	afx_msg void OnFirstDeleteallnonusedclips();
     afx_msg LRESULT OnPasteClip(WPARAM wParam, LPARAM lParam);
     afx_msg LRESULT OnEditClip(WPARAM wParam, LPARAM lParam);
+    afx_msg LRESULT OnQuickTapTrigger(WPARAM wParam, LPARAM lParam);
+    afx_msg LRESULT OnQuickTapAction(WPARAM wParam, LPARAM lParam);
+    afx_msg LRESULT OnQuickTapClose(WPARAM wParam, LPARAM lParam);
+    afx_msg void OnQuickTapCommand(UINT nID);
     afx_msg void OnSetFocus(CWnd* pOldWnd);
 };

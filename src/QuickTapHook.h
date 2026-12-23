@@ -1,0 +1,71 @@
+#pragma once
+
+#define WM_QUICKTAP_TRIGGER (WM_APP + 210)
+#define WM_QUICKTAP_ACTION  (WM_APP + 211)
+#define WM_QUICKTAP_CLOSE   (WM_APP + 212)
+
+enum QuickTapTriggerKey : long
+{
+	QT_KEY_SEMICOLON = 0, // ';' (VK_OEM_1) - default
+	QT_KEY_CAPSLOCK  = 1, // CapsLock (VK_CAPITAL)
+	QT_KEY_COMMA     = 2, // ',' (VK_OEM_COMMA)
+	QT_KEY_BACKTICK  = 3, // '`' (VK_OEM_3)
+	QT_KEY_V         = 4  // 'v' ('V')
+};
+
+enum QuickTapAction : WPARAM
+{
+	QT_ACT_SELECT_1 = 1,
+	QT_ACT_SELECT_2 = 2,
+	QT_ACT_SELECT_3 = 3,
+	QT_ACT_SELECT_4 = 4,
+	QT_ACT_SELECT_5 = 5,
+	QT_ACT_CONFIRM  = 10,
+	QT_ACT_UP       = 11,
+	QT_ACT_DOWN     = 12,
+	QT_ACT_PREV_PAGE = 13,
+	QT_ACT_NEXT_PAGE = 14,
+	QT_ACT_CANCEL   = 15
+};
+
+class CQuickTapHook
+{
+public:
+	CQuickTapHook();
+	~CQuickTapHook();
+
+	bool Install(HWND targetHwnd);
+	void Uninstall();
+
+	void SetEnabled(bool enabled);
+	void SetTriggerKey(long triggerKey);
+	void SetPopupVisible(bool visible, HWND popupHwnd);
+
+	static UINT TriggerKeyToVk(long triggerKey);
+	static bool TriggerKeyNeedsCleanup(long triggerKey);
+
+private:
+	static LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam);
+	static LRESULT CALLBACK LowLevelMouseProc(int nCode, WPARAM wParam, LPARAM lParam);
+
+	LRESULT HandleKeyboard(WPARAM wParam, const KBDLLHOOKSTRUCT* pKb);
+	LRESULT HandleMouse(WPARAM wParam, const MSLLHOOKSTRUCT* pMs);
+	void ResetTapState();
+	static bool IsModifierPressed();
+	static bool IsModifierVk(DWORD vk);
+
+	static CQuickTapHook* s_instance;
+
+	HHOOK m_hKeyboardHook;
+	HHOOK m_hMouseHook;
+	HWND m_targetHwnd;
+	HWND m_popupHwnd;
+	bool m_enabled;
+	bool m_popupVisible;
+	long m_triggerKey;
+	UINT m_triggerVk;
+
+	bool m_triggerKeyDown;
+	DWORD m_lastTapUpTick;
+	bool m_waitingSecondTap;
+};

@@ -301,6 +301,12 @@
     <ClCompile Include="src\QuickPaste.cpp">
       <Filter>src</Filter>
     </ClCompile>
+    <ClCompile Include="src\QuickTapHook.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
+    <ClCompile Include="src\QuickTapPopupWnd.cpp">
+      <Filter>src</Filter>
+    </ClCompile>
     <ClCompile Include="src\QuickPasteKeyboard.cpp">
       <Filter>src</Filter>
     </ClCompile>
@@ -815,6 +821,12 @@
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="src\QuickPaste.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="src\QuickTapHook.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="src\QuickTapPopupWnd.h">
       <Filter>src</Filter>
     </ClInclude>
     <ClInclude Include="src\QuickPasteKeyboard.h">

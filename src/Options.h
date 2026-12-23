@@ -743,6 +743,18 @@ public:
 	static BOOL m_enforceClipboardIgnoreFormats;
 	static void SetEnforceClipboardIgnoreFormats(BOOL val);
 	static BOOL GetEnforceClipboardIgnoreFormats();
+
+	// QuickTap (VV) mode options
+	static void SetQuickTapEnabled(BOOL val);
+	static BOOL GetQuickTapEnabled();
+	static void SetQuickTapTriggerKey(long val);
+	static long GetQuickTapTriggerKey();
+	static void SetQuickTapTextAndImageOnly(BOOL val);
+	static BOOL GetQuickTapTextAndImageOnly();
+	static void SetQuickTapPastePlainText(BOOL val);
+	static BOOL GetQuickTapPastePlainText();
+	static void SetQuickTapImageFilePasteMode(long val);
+	static long GetQuickTapImageFilePasteMode();
 };
 
 // global for easy access and for initialization of fast access variables

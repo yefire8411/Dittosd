@@ -3286,3 +3286,53 @@ BOOL CGetSetOptions::GetEnforceClipboardIgnoreFormats()
 {
 	return GetProfileLong("EnforceClipboardIgnoreFormats", TRUE);
 }
+
+void CGetSetOptions::SetQuickTapEnabled(BOOL val)
+{
+	SetProfileLong(_T("QuickTapEnabled"), val);
+}
+
+BOOL CGetSetOptions::GetQuickTapEnabled()
+{
+	return GetProfileLong(_T("QuickTapEnabled"), TRUE);
+}
+
+void CGetSetOptions::SetQuickTapTriggerKey(long val)
+{
+	SetProfileLong(_T("QuickTapTriggerKey"), val);
+}
+
+long CGetSetOptions::GetQuickTapTriggerKey()
+{
+	return GetProfileLong(_T("QuickTapTriggerKey"), 0);
+}
+
+void CGetSetOptions::SetQuickTapTextAndImageOnly(BOOL val)
+{
+	SetProfileLong(_T("QuickTapTextAndImageOnly"), val);
+}
+
+BOOL CGetSetOptions::GetQuickTapTextAndImageOnly()
+{
+	return GetProfileLong(_T("QuickTapTextAndImageOnly"), TRUE);
+}
+
+void CGetSetOptions::SetQuickTapPastePlainText(BOOL val)
+{
+	SetProfileLong(_T("QuickTapPastePlainText"), val);
+}
+
+BOOL CGetSetOptions::GetQuickTapPastePlainText()
+{
+	return GetProfileLong(_T("QuickTapPastePlainText"), TRUE);
+}
+
+void CGetSetOptions::SetQuickTapImageFilePasteMode(long val)
+{
+	SetProfileLong(_T("QuickTapImageFilePasteMode"), val);
+}
+
+long CGetSetOptions::GetQuickTapImageFilePasteMode()
+{
+	return GetProfileLong(_T("QuickTapImageFilePasteMode"), 0);
+}
