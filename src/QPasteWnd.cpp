@@ -7580,8 +7580,9 @@ LRESULT CQPasteWnd::OnDpiChanged(WPARAM wParam, LPARAM lParam)
 		mi.cbSize = sizeof(mi);
 		if (hMon != NULL && ::GetMonitorInfo(hMon, &mi))
 		{
-			int maxW = max(320, (int)(mi.rcWork.Width() * 0.65));
-			int maxH = max(300, (int)(mi.rcWork.Height() * 0.75));
+			CRect rcWork(mi.rcWork);
+			int maxW = max(320, (int)(rcWork.Width() * 0.65));
+			int maxH = max(300, (int)(rcWork.Height() * 0.75));
 			if (r.Width() > maxW) r.right = r.left + maxW;
 			if (r.Height() > maxH) r.bottom = r.top + maxH;
 		}
