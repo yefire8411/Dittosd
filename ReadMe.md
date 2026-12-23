@@ -1,4 +1,11 @@
-# Dittosd（Ditto 快贴增强定制版）
+# Dittosd（Ditto 快贴增强定制版 / Ditto QuickTap Enhanced Fork）
+
+[简体中文](#简体中文) | [English](#english)
+
+---
+
+<a id="简体中文"></a>
+## 简体中文
 
 基于 [Ditto](https://github.com/sabrogden/Ditto) 的轻量定制分支：在完整保留 Ditto 原生快捷键、主窗口与使用习惯的基础上，新增类似输入法候选框的 **快贴模式（原 VV 模式）**，并修复分辨率/DPI 切换导致主窗口异常放大的问题。
 
@@ -24,6 +31,36 @@
    - 增加当前显示器工作区安全尺寸上限钳位（最大不超过工作区 `65% × 75%`），切换任何分辨率都不会再撑爆屏幕。
 4. **独立精简 GitHub Actions 打包流程**
    - 前往 [Actions - Build Dittosd Release](https://github.com/yefire8411/Dittosd/actions/workflows/release-dittosd.yml) 即可下载最新 64 位 `Ditto.exe`、便携版 ZIP 与安装包。
+
+---
+
+<a id="english"></a>
+## English
+
+A lightweight custom fork of [Ditto](https://github.com/sabrogden/Ditto) that keeps Ditto's native hotkeys, main window, and workflow intact, while adding an IME-style non-activating **QuickTap Mode (VV-style popup)** and fixing oversized window scaling on resolution/DPI changes.
+
+### ✨ What's New
+
+1. **QuickTap Mode (Non-Activating Lightweight Popup)**
+   - **Double-Tap to Open**: Quickly double-tap the trigger key in any text field to pop up a non-activating candidate list right next to the caret (defaults to double-tapping `;`, ideal for Wubi and other IME workflows).
+   - **Configurable Trigger Keys**: Switch between double-tap `;` (default), `CapsLock`, `,`, `` ` ``, or `v`.
+   - **Smart Residual Cleanup**: When pasting, symbol/letter trigger keys automatically clear residual characters (sends `Esc` if an IME composition is active, otherwise 2× `Backspace`). `CapsLock` never sends `Backspace`/`Esc` and preserves the original Caps Lock state. Canceling with `Esc` or clicking outside never sends `Backspace`.
+   - **Fast Keyboard & Mouse Navigation**:
+     - Shows **9 rows per page** by default (configurable **5–9 rows**, up to 5 pages / 45 items);
+     - Paste directly with `1–9` (including Numpad), `Space`, `Enter`, or mouse click;
+     - Navigate with `↑ / ↓`, turn pages with `- / =`, `PgUp / PgDn`, or mouse wheel; dismiss with `Esc` or by continuing to type;
+     - Visual type badges (Text / Image / File) with inline thumbnails and dimensions for clipboard images.
+   - **Filtering & Plain-Text Pasting** (all toggleable from the tray menu):
+     - **Text & Images Only** (on by default): Keeps text, clipboard images, and image files while filtering out other file entries;
+     - **Paste as Plain Text (except images)** (on by default): Strips rich formatting for text, keeps clipboard images intact, and pastes file paths for regular files;
+     - **Image File Paste Mode** (default: paste image): Choose between pasting image files as images or as file paths.
+2. **System Tray "QuickTap Mode" Submenu**
+   - Right-click the Ditto tray icon → **快贴模式 (QuickTap Mode)** to toggle QuickTap, change the trigger key, configure filtering/plain-text/image-file behavior, and choose **5–9 rows per page** with instant persistence.
+3. **Resolution & DPI Window Size Fix**
+   - Refreshes the target monitor's DPI before resizing on `WM_DISPLAYCHANGE`, preventing compounded double-scaling with `WM_DPICHANGED`;
+   - Clamps the Ditto QuickPaste window to a safe maximum of `65% × 75%` of the current monitor's work area so switching displays or resolutions never blows up the window.
+4. **Streamlined GitHub Actions Release Workflow**
+   - Download the latest x64 `Ditto.exe`, portable ZIP, and installer from [Actions - Build Dittosd Release](https://github.com/yefire8411/Dittosd/actions/workflows/release-dittosd.yml).
 
 ---
 
