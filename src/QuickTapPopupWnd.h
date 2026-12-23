@@ -65,6 +65,7 @@ private:
 	void SendCleanupKeysIfNeeded(HWND targetWnd);
 	void UpdateWindowBounds(CPoint anchorPt);
 	int HitTestRow(CPoint pt) const;
+	int ItemsPerPage() const;
 	int PageCount() const;
 	int CurrentPageItemCount() const;
 	int ScaleDpi(int val) const;
@@ -74,11 +75,10 @@ private:
 	static CString CompressDisplayText(const CString& text);
 	static bool DetectImeComposition(HWND targetWnd);
 
-	static const int ITEMS_PER_PAGE = 5;
 	static const int MAX_PAGES = 5;
-	static const int MAX_ITEMS = ITEMS_PER_PAGE * MAX_PAGES;
 
 	std::vector<QuickTapItem> m_items;
+	int m_itemsPerPage;
 	int m_currentPage;
 	int m_selectedIndex; // 0 .. CurrentPageItemCount()-1
 	int m_hoverIndex;

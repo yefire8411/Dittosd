@@ -755,6 +755,8 @@ public:
 	static BOOL GetQuickTapPastePlainText();
 	static void SetQuickTapImageFilePasteMode(long val);
 	static long GetQuickTapImageFilePasteMode();
+	static void SetQuickTapItemsPerPage(long val);
+	static long GetQuickTapItemsPerPage();
 };
 
 // global for easy access and for initialization of fast access variables

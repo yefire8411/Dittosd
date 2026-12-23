@@ -209,11 +209,11 @@ LRESULT CQuickTapHook::HandleKeyboard(WPARAM wParam, const KBDLLHOOKSTRUCT* pKb)
 		WPARAM action = 0;
 		if (!IsModifierPressed())
 		{
-			if (vk >= '1' && vk <= '5')
+			if (vk >= '1' && vk <= '9')
 			{
 				action = QT_ACT_SELECT_1 + (vk - '1');
 			}
-			else if (vk >= VK_NUMPAD1 && vk <= VK_NUMPAD5)
+			else if (vk >= VK_NUMPAD1 && vk <= VK_NUMPAD9)
 			{
 				action = QT_ACT_SELECT_1 + (vk - VK_NUMPAD1);
 			}
@@ -246,7 +246,7 @@ LRESULT CQuickTapHook::HandleKeyboard(WPARAM wParam, const KBDLLHOOKSTRUCT* pKb)
 		if (action != 0)
 		{
 			if (action == QT_ACT_CANCEL || action == QT_ACT_CONFIRM ||
-				(action >= QT_ACT_SELECT_1 && action <= QT_ACT_SELECT_5))
+				(action >= QT_ACT_SELECT_1 && action <= QT_ACT_SELECT_9))
 			{
 				m_popupVisible = false;
 			}

@@ -3336,3 +3336,18 @@ long CGetSetOptions::GetQuickTapImageFilePasteMode()
 {
 	return GetProfileLong(_T("QuickTapImageFilePasteMode"), 0);
 }
+
+void CGetSetOptions::SetQuickTapItemsPerPage(long val)
+{
+	if (val < 5) val = 5;
+	if (val > 9) val = 9;
+	SetProfileLong(_T("QuickTapItemsPerPage"), val);
+}
+
+long CGetSetOptions::GetQuickTapItemsPerPage()
+{
+	long val = GetProfileLong(_T("QuickTapItemsPerPage"), 9);
+	if (val < 5) val = 5;
+	if (val > 9) val = 9;
+	return val;
+}

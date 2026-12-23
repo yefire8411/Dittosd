@@ -22,6 +22,11 @@
 #define ID_QUICKTAP_PLAIN_TEXT          34508
 #define ID_QUICKTAP_IMGFILE_AS_IMAGE    34509
 #define ID_QUICKTAP_IMGFILE_AS_PATH     34510
+#define ID_QUICKTAP_ROWS_5              34511
+#define ID_QUICKTAP_ROWS_6              34512
+#define ID_QUICKTAP_ROWS_7              34513
+#define ID_QUICKTAP_ROWS_8              34514
+#define ID_QUICKTAP_ROWS_9              34515
 
 #define CLOSE_WINDOW_TIMER				1	
 #define HIDE_ICON_TIMER					2

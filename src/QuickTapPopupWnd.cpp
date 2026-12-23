@@ -27,7 +27,8 @@ BEGIN_MESSAGE_MAP(CQuickTapPopupWnd, CWnd)
 END_MESSAGE_MAP()
 
 CQuickTapPopupWnd::CQuickTapPopupWnd()
-	: m_currentPage(0)
+	: m_itemsPerPage(9)
+	, m_currentPage(0)
 	, m_selectedIndex(0)
 	, m_hoverIndex(-1)
 	, m_triggerKey(QT_KEY_SEMICOLON)
@@ -90,20 +91,27 @@ bool CQuickTapPopupWnd::IsPopupVisible() const
 	return (::IsWindow(m_hWnd) && ::IsWindowVisible(m_hWnd));
 }
 
+int CQuickTapPopupWnd::ItemsPerPage() const
+{
+	return (m_itemsPerPage >= 5 && m_itemsPerPage <= 9) ? m_itemsPerPage : 9;
+}
+
 int CQuickTapPopupWnd::PageCount() const
 {
 	if (m_items.empty())
 		return 1;
-	return ((int)m_items.size() + ITEMS_PER_PAGE - 1) / ITEMS_PER_PAGE;
+	int perPage = ItemsPerPage();
+	return ((int)m_items.size() + perPage - 1) / perPage;
 }
 
 int CQuickTapPopupWnd::CurrentPageItemCount() const
 {
-	int start = m_currentPage * ITEMS_PER_PAGE;
+	int perPage = ItemsPerPage();
+	int start = m_currentPage * perPage;
 	if (start >= (int)m_items.size())
 		return 0;
 	int rem = (int)m_items.size() - start;
-	return rem > ITEMS_PER_PAGE ? ITEMS_PER_PAGE : rem;
+	return rem > perPage ? perPage : rem;
 }
 
 bool CQuickTapPopupWnd::IsImageFileExtension(const CString& path)
@@ -198,18 +206,20 @@ CString CQuickTapPopupWnd::CompressDisplayText(const CString& text)
 void CQuickTapPopupWnd::LoadItems()
 {
 	ClearItems();
+	m_itemsPerPage = (int)CGetSetOptions::GetQuickTapItemsPerPage();
 	m_currentPage = 0;
 	m_selectedIndex = 0;
 	m_hoverIndex = -1;
 
 	const BOOL textAndImageOnly = CGetSetOptions::GetQuickTapTextAndImageOnly();
+	const int maxItems = ItemsPerPage() * MAX_PAGES;
 
 	try
 	{
 		CppSQLite3Query q = theApp.m_db.execQuery(
-			_T("SELECT lID, mText FROM Main WHERE bIsGroup = 0 ORDER BY clipOrder DESC LIMIT 120"));
+			_T("SELECT lID, mText FROM Main WHERE bIsGroup = 0 ORDER BY clipOrder DESC LIMIT 160"));
 
-		while (!q.eof() && (int)m_items.size() < MAX_ITEMS)
+		while (!q.eof() && (int)m_items.size() < maxItems)
 		{
 			int clipId = q.getIntField(_T("lID"));
 			CString mText = q.getStringField(_T("mText"));
@@ -420,7 +430,7 @@ void CQuickTapPopupWnd::LoadThumbnailForItem(QuickTapItem& item)
 
 void CQuickTapPopupWnd::EnsureCurrentPageThumbnails()
 {
-	int start = m_currentPage * ITEMS_PER_PAGE;
+	int start = m_currentPage * ItemsPerPage();
 	int count = CurrentPageItemCount();
 	for (int i = 0; i < count; ++i)
 	{
@@ -549,6 +559,10 @@ void CQuickTapPopupWnd::HandleAction(WPARAM action)
 	case QT_ACT_SELECT_3:
 	case QT_ACT_SELECT_4:
 	case QT_ACT_SELECT_5:
+	case QT_ACT_SELECT_6:
+	case QT_ACT_SELECT_7:
+	case QT_ACT_SELECT_8:
+	case QT_ACT_SELECT_9:
 	{
 		int idx = (int)(action - QT_ACT_SELECT_1);
 		if (idx >= 0 && idx < count)
@@ -691,7 +705,7 @@ void CQuickTapPopupWnd::SendCleanupKeysIfNeeded(HWND targetWnd)
 
 void CQuickTapPopupWnd::SelectAndPaste(int pageIndex)
 {
-	int globalIndex = m_currentPage * ITEMS_PER_PAGE + pageIndex;
+	int globalIndex = m_currentPage * ItemsPerPage() + pageIndex;
 	if (globalIndex < 0 || globalIndex >= (int)m_items.size())
 	{
 		HidePopup();
@@ -824,7 +838,7 @@ void CQuickTapPopupWnd::OnPaint()
 	int padTop = ScaleDpi(6);
 	int rowH = ScaleDpi(28);
 	int count = CurrentPageItemCount();
-	int start = m_currentPage * ITEMS_PER_PAGE;
+	int start = m_currentPage * ItemsPerPage();
 
 	for (int i = 0; i < count; ++i)
 	{
@@ -902,7 +916,7 @@ void CQuickTapPopupWnd::OnPaint()
 	CFont* pOldFont = memDC.SelectObject(&m_fontSmall);
 	memDC.SetTextColor(RGB(130, 138, 150));
 	CString footer;
-	footer.Format(_T("快贴 %d/%d 页  1-5/空格上屏  -/=翻页  Esc取消"), m_currentPage + 1, PageCount());
+	footer.Format(_T("快贴 %d/%d 页  1-%d/空格上屏  -/=翻页  Esc取消"), m_currentPage + 1, PageCount(), ItemsPerPage());
 	memDC.DrawText(footer, &rcFooter, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 	memDC.SelectObject(pOldFont);
 

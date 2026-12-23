@@ -84,7 +84,7 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_MESSAGE(WM_QUICKTAP_TRIGGER, OnQuickTapTrigger)
 	ON_MESSAGE(WM_QUICKTAP_ACTION, OnQuickTapAction)
 	ON_MESSAGE(WM_QUICKTAP_CLOSE, OnQuickTapClose)
-	ON_COMMAND_RANGE(ID_QUICKTAP_ENABLE, ID_QUICKTAP_IMGFILE_AS_PATH, OnQuickTapCommand)
+	ON_COMMAND_RANGE(ID_QUICKTAP_ENABLE, ID_QUICKTAP_ROWS_9, OnQuickTapCommand)
 
 	ON_WM_SETFOCUS()
 END_MESSAGE_MAP()
@@ -1306,6 +1306,7 @@ void CMainFrame::UpdateQuickTapTrayMenu()
 	const BOOL textAndImageOnly = CGetSetOptions::GetQuickTapTextAndImageOnly();
 	const BOOL pastePlainText = CGetSetOptions::GetQuickTapPastePlainText();
 	const long imgFileMode = CGetSetOptions::GetQuickTapImageFilePasteMode();
+	const long itemsPerPage = CGetSetOptions::GetQuickTapItemsPerPage();
 
 	qtMenu.AppendMenu(MF_STRING | (enabled ? MF_CHECKED : MF_UNCHECKED),
 		ID_QUICKTAP_ENABLE, _T("启用快贴模式"));
@@ -1333,6 +1334,18 @@ void CMainFrame::UpdateQuickTapTrayMenu()
 		ID_QUICKTAP_IMGFILE_AS_IMAGE, _T("图片文件：粘贴图片"));
 	qtMenu.AppendMenu(MF_STRING | (imgFileMode == 1 ? MF_CHECKED : MF_UNCHECKED),
 		ID_QUICKTAP_IMGFILE_AS_PATH, _T("图片文件：粘贴路径"));
+	qtMenu.AppendMenu(MF_SEPARATOR);
+
+	CMenu rowsMenu;
+	if (rowsMenu.CreatePopupMenu())
+	{
+		rowsMenu.AppendMenu(MF_STRING | (itemsPerPage == 5 ? MF_CHECKED : MF_UNCHECKED), ID_QUICKTAP_ROWS_5, _T("5 行"));
+		rowsMenu.AppendMenu(MF_STRING | (itemsPerPage == 6 ? MF_CHECKED : MF_UNCHECKED), ID_QUICKTAP_ROWS_6, _T("6 行"));
+		rowsMenu.AppendMenu(MF_STRING | (itemsPerPage == 7 ? MF_CHECKED : MF_UNCHECKED), ID_QUICKTAP_ROWS_7, _T("7 行"));
+		rowsMenu.AppendMenu(MF_STRING | (itemsPerPage == 8 ? MF_CHECKED : MF_UNCHECKED), ID_QUICKTAP_ROWS_8, _T("8 行"));
+		rowsMenu.AppendMenu(MF_STRING | (itemsPerPage == 9 ? MF_CHECKED : MF_UNCHECKED), ID_QUICKTAP_ROWS_9, _T("9 行（默认）"));
+		qtMenu.AppendMenu(MF_POPUP | MF_STRING, (UINT_PTR)rowsMenu.Detach(), _T("每页显示条数"));
+	}
 
 	UINT insertPos = (pSubMenu->GetMenuItemCount() >= 1) ? 1 : 0;
 	pSubMenu->InsertMenu(insertPos, MF_BYPOSITION | MF_POPUP | MF_STRING,
@@ -1385,6 +1398,13 @@ void CMainFrame::OnQuickTapCommand(UINT nID)
 		break;
 	case ID_QUICKTAP_IMGFILE_AS_PATH:
 		CGetSetOptions::SetQuickTapImageFilePasteMode(1);
+		break;
+	case ID_QUICKTAP_ROWS_5:
+	case ID_QUICKTAP_ROWS_6:
+	case ID_QUICKTAP_ROWS_7:
+	case ID_QUICKTAP_ROWS_8:
+	case ID_QUICKTAP_ROWS_9:
+		CGetSetOptions::SetQuickTapItemsPerPage(5 + (long)(nID - ID_QUICKTAP_ROWS_5));
 		break;
 	default:
 		break;
