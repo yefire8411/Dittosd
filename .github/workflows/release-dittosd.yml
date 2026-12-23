@@ -14,6 +14,9 @@ on:
 env:
   SOLUTION_FILE_PATH: CP_Main_10.sln
 
+permissions:
+  contents: write
+
 jobs:
   build-x64:
     runs-on: windows-latest
@@ -70,3 +73,24 @@ jobs:
             Release64\Ditto.exe
             DittoSetup\output\*.exe
             DittoSetup\output\*.zip
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Dittosd ${{ github.ref_name }}
+          generate_release_notes: true
+          body: |
+            ### Dittosd ${{ github.ref_name }}
+
+            - **快贴模式（原 VV 模式）**：默认双击 `;`（支持 `CapsLock` / `,` / `` ` `` / `v`）在光标旁呼出无焦点候选窗，默认显示 **9 行**（托盘菜单支持 **5~9 行** 可调），支持 `1-9` / `空格` / `回车` / 鼠标点击上屏、自动清理残留字符、只显示文字和图片、纯文本粘贴及图片文件粘贴方式切换。
+            - **分辨率/DPI 窗口防变大修复**：切换分辨率或跨屏 DPI 时自动刷新目标屏幕 DPI 并钳位到工作区安全比例（`65% × 75%`）。
+
+            ---
+
+            - **QuickTap Mode (VV-style)**: Double-tap `;` (or `CapsLock` / `,` / `` ` `` / `v`) to open a non-activating popup at the caret. Configurable **5–9 rows** (default 9), `1–9` / `Space` / `Enter` / click to paste, automatic residual cleanup, text/image filtering, and plain-text/image-file paste modes.
+            - **Resolution/DPI Resize Fix**: Refreshes target monitor DPI and clamps the QuickPaste window to `65% × 75%` of the work area on resolution/DPI changes.
+          files: |
+            Release64/Ditto.exe
+            DittoSetup/output/*.exe
+            DittoSetup/output/*.zip

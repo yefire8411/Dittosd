@@ -29,8 +29,8 @@
 3. **修复分辨率 / DPI 变化导致 Ditto 默认弹窗变大的问题**
    - 在分辨率变更与跨屏 DPI 切换时主动刷新目标显示器 DPI，避免 `WM_DISPLAYCHANGE` 与 `WM_DPICHANGED` 叠乘二次放大；
    - 增加当前显示器工作区安全尺寸上限钳位（最大不超过工作区 `65% × 75%`），切换任何分辨率都不会再撑爆屏幕。
-4. **独立精简 GitHub Actions 打包流程**
-   - 前往 [Actions - Build Dittosd Release](https://github.com/yefire8411/Dittosd/actions/workflows/release-dittosd.yml) 即可下载最新 64 位 `Ditto.exe`、便携版 ZIP 与安装包。
+4. **直接下载发布版**
+   - 前往 [GitHub Releases](https://github.com/yefire8411/Dittosd/releases/latest) 直接下载最新 64 位安装包（`.exe`）、便携版 ZIP 或独立 `Ditto.exe`。
 
 ---
 
@@ -59,8 +59,8 @@ A lightweight custom fork of [Ditto](https://github.com/sabrogden/Ditto) that ke
 3. **Resolution & DPI Window Size Fix**
    - Refreshes the target monitor's DPI before resizing on `WM_DISPLAYCHANGE`, preventing compounded double-scaling with `WM_DPICHANGED`;
    - Clamps the Ditto QuickPaste window to a safe maximum of `65% × 75%` of the current monitor's work area so switching displays or resolutions never blows up the window.
-4. **Streamlined GitHub Actions Release Workflow**
-   - Download the latest x64 `Ditto.exe`, portable ZIP, and installer from [Actions - Build Dittosd Release](https://github.com/yefire8411/Dittosd/actions/workflows/release-dittosd.yml).
+4. **Direct Release Downloads**
+   - Download the latest x64 installer (`.exe`), portable ZIP, or standalone `Ditto.exe` from [GitHub Releases](https://github.com/yefire8411/Dittosd/releases/latest).
 
 ---
 
