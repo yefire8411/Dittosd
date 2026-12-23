@@ -8,6 +8,10 @@
 #include <shlobj.h>
 #include <algorithm>
 
+#ifndef IMC_GETOPENSTATUS
+#define IMC_GETOPENSTATUS 0x0005
+#endif
+
 #pragma comment(lib, "imm32.lib")
 
 static const TCHAR* QUICKTAP_WND_CLASS = _T("DittosdQuickTapPopupWnd");
