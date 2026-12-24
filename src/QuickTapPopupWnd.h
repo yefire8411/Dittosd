@@ -74,6 +74,9 @@ private:
 	static bool ParseHDropPaths(const void* pData, int dataLen, std::vector<CString>& outPaths);
 	static CString CompressDisplayText(const CString& text);
 	static bool DetectImeComposition(HWND targetWnd);
+	static bool IsRemoteDesktopWindow(HWND targetWnd);
+	static int QueryMonitorDpi(HMONITOR hMon, HWND fallbackWnd);
+	void EnsureFontsForDpi();
 
 	static const int MAX_PAGES = 5;
 
@@ -86,6 +89,7 @@ private:
 	HWND m_targetHwnd;
 	CQuickTapHook* m_pHook;
 	int m_dpi;
+	int m_fontDpi;
 	CFont m_fontText;
 	CFont m_fontSmall;
 	CFont m_fontBadge;

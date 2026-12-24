@@ -35,6 +35,7 @@ CQuickTapPopupWnd::CQuickTapPopupWnd()
 	, m_targetHwnd(NULL)
 	, m_pHook(NULL)
 	, m_dpi(96)
+	, m_fontDpi(0)
 {
 }
 
@@ -438,6 +439,77 @@ void CQuickTapPopupWnd::EnsureCurrentPageThumbnails()
 	}
 }
 
+int CQuickTapPopupWnd::QueryMonitorDpi(HMONITOR hMon, HWND fallbackWnd)
+{
+	if (hMon != NULL)
+	{
+		HMODULE hShcore = ::GetModuleHandle(_T("Shcore.dll"));
+		if (hShcore == NULL)
+			hShcore = ::LoadLibrary(_T("Shcore.dll"));
+		if (hShcore != NULL)
+		{
+			typedef HRESULT(WINAPI* GetDpiForMonitorFn)(HMONITOR, int, UINT*, UINT*);
+			GetDpiForMonitorFn fn = (GetDpiForMonitorFn)::GetProcAddress(hShcore, "GetDpiForMonitor");
+			if (fn != NULL)
+			{
+				UINT dpiX = 0, dpiY = 0;
+				if (SUCCEEDED(fn(hMon, 0 /* MDT_EFFECTIVE_DPI */, &dpiX, &dpiY)) && dpiX >= 72 && dpiX <= 480)
+				{
+					return (int)dpiX;
+				}
+			}
+		}
+	}
+
+	if (fallbackWnd != NULL && ::IsWindow(fallbackWnd))
+	{
+		HMODULE hUser32 = ::GetModuleHandle(_T("USER32.dll"));
+		if (hUser32 != NULL)
+		{
+			typedef UINT(WINAPI* GetDpiForWindowFn)(HWND);
+			GetDpiForWindowFn fn = (GetDpiForWindowFn)::GetProcAddress(hUser32, "GetDpiForWindow");
+			if (fn != NULL)
+			{
+				UINT dpi = fn(fallbackWnd);
+				if (dpi >= 72 && dpi <= 480)
+					return (int)dpi;
+			}
+		}
+	}
+
+	HDC hdcScreen = ::GetDC(NULL);
+	int dpi = hdcScreen ? ::GetDeviceCaps(hdcScreen, LOGPIXELSX) : 96;
+	if (hdcScreen)
+		::ReleaseDC(NULL, hdcScreen);
+	return (dpi >= 72 && dpi <= 480) ? dpi : 96;
+}
+
+void CQuickTapPopupWnd::EnsureFontsForDpi()
+{
+	if (m_fontText.GetSafeHandle() != NULL && m_fontDpi == m_dpi)
+		return;
+
+	if (m_fontText.GetSafeHandle() != NULL) m_fontText.DeleteObject();
+	if (m_fontSmall.GetSafeHandle() != NULL) m_fontSmall.DeleteObject();
+	if (m_fontBadge.GetSafeHandle() != NULL) m_fontBadge.DeleteObject();
+
+	LOGFONT lf = {};
+	lf.lfHeight = -ScaleDpi(13);
+	lf.lfWeight = FW_NORMAL;
+	lf.lfCharSet = DEFAULT_CHARSET;
+	_tcscpy_s(lf.lfFaceName, _T("Microsoft YaHei UI"));
+	m_fontText.CreateFontIndirect(&lf);
+
+	lf.lfHeight = -ScaleDpi(11);
+	m_fontSmall.CreateFontIndirect(&lf);
+
+	lf.lfHeight = -ScaleDpi(10);
+	lf.lfWeight = FW_SEMIBOLD;
+	m_fontBadge.CreateFontIndirect(&lf);
+
+	m_fontDpi = m_dpi;
+}
+
 void CQuickTapPopupWnd::UpdateWindowBounds(CPoint anchorPt)
 {
 	HMONITOR hMon = ::MonitorFromPoint(anchorPt, MONITOR_DEFAULTTONEAREST);
@@ -449,27 +521,8 @@ void CQuickTapPopupWnd::UpdateWindowBounds(CPoint anchorPt)
 		rcWork = mi.rcWork;
 	}
 
-	HDC hdcScreen = ::GetDC(NULL);
-	m_dpi = hdcScreen ? ::GetDeviceCaps(hdcScreen, LOGPIXELSX) : 96;
-	if (hdcScreen)
-		::ReleaseDC(NULL, hdcScreen);
-
-	if (m_fontText.GetSafeHandle() == NULL)
-	{
-		LOGFONT lf = {};
-		lf.lfHeight = -ScaleDpi(13);
-		lf.lfWeight = FW_NORMAL;
-		lf.lfCharSet = DEFAULT_CHARSET;
-		_tcscpy_s(lf.lfFaceName, _T("Microsoft YaHei UI"));
-		m_fontText.CreateFontIndirect(&lf);
-
-		lf.lfHeight = -ScaleDpi(11);
-		m_fontSmall.CreateFontIndirect(&lf);
-
-		lf.lfHeight = -ScaleDpi(10);
-		lf.lfWeight = FW_SEMIBOLD;
-		m_fontBadge.CreateFontIndirect(&lf);
-	}
+	m_dpi = QueryMonitorDpi(hMon, m_hWnd);
+	EnsureFontsForDpi();
 
 	int count = max(1, CurrentPageItemCount());
 	int width = ScaleDpi(320);
@@ -477,6 +530,11 @@ void CQuickTapPopupWnd::UpdateWindowBounds(CPoint anchorPt)
 	int rowH = ScaleDpi(28);
 	int footerH = ScaleDpi(22);
 	int height = padTop + count * rowH + footerH + ScaleDpi(4);
+
+	int maxW = max(240, (int)(rcWork.Width() * 0.55));
+	int maxH = max(180, (int)(rcWork.Height() * 0.70));
+	if (width > maxW) width = maxW;
+	if (height > maxH) height = maxH;
 
 	int x = anchorPt.x;
 	int y = anchorPt.y + ScaleDpi(6);
@@ -518,6 +576,10 @@ void CQuickTapPopupWnd::ShowAtCaret(long triggerKey)
 		pt.x += 10;
 		pt.y += 14;
 	}
+
+	HMONITOR hMon = ::MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+	m_dpi = QueryMonitorDpi(hMon, m_hWnd);
+	EnsureFontsForDpi();
 
 	EnsureCurrentPageThumbnails();
 	UpdateWindowBounds(pt);
@@ -674,15 +736,45 @@ bool CQuickTapPopupWnd::DetectImeComposition(HWND targetWnd)
 	return composing;
 }
 
-static void SendVirtualKeyTap(WORD vk)
+bool CQuickTapPopupWnd::IsRemoteDesktopWindow(HWND targetWnd)
 {
-	INPUT inputs[2] = {};
-	inputs[0].type = INPUT_KEYBOARD;
-	inputs[0].ki.wVk = vk;
-	inputs[1].type = INPUT_KEYBOARD;
-	inputs[1].ki.wVk = vk;
-	inputs[1].ki.dwFlags = KEYEVENTF_KEYUP;
-	::SendInput(2, inputs, sizeof(INPUT));
+	if (targetWnd == NULL || !::IsWindow(targetWnd))
+		return false;
+
+	CString proc = GetProcessName(targetWnd);
+	proc.MakeLower();
+	return proc.Find(_T("rustdesk")) >= 0 ||
+		proc.Find(_T("mstsc")) >= 0 ||
+		proc.Find(_T("todesk")) >= 0 ||
+		proc.Find(_T("sunlogin")) >= 0 ||
+		proc.Find(_T("anydesk")) >= 0 ||
+		proc.Find(_T("parsec")) >= 0 ||
+		proc.Find(_T("teamviewer")) >= 0 ||
+		proc.Find(_T("vmware")) >= 0 ||
+		proc.Find(_T("vnc")) >= 0;
+}
+
+static void SendVirtualKeyTap(WORD vk, DWORD holdMs)
+{
+	WORD scan = (WORD)::MapVirtualKey(vk, MAPVK_VK_TO_VSC);
+
+	INPUT down = {};
+	down.type = INPUT_KEYBOARD;
+	down.ki.wVk = vk;
+	down.ki.wScan = scan;
+	::SendInput(1, &down, sizeof(INPUT));
+
+	if (holdMs > 0)
+	{
+		::Sleep(holdMs);
+	}
+
+	INPUT up = {};
+	up.type = INPUT_KEYBOARD;
+	up.ki.wVk = vk;
+	up.ki.wScan = scan;
+	up.ki.dwFlags = KEYEVENTF_KEYUP;
+	::SendInput(1, &up, sizeof(INPUT));
 }
 
 void CQuickTapPopupWnd::SendCleanupKeysIfNeeded(HWND targetWnd)
@@ -690,16 +782,23 @@ void CQuickTapPopupWnd::SendCleanupKeysIfNeeded(HWND targetWnd)
 	if (!CQuickTapHook::TriggerKeyNeedsCleanup(m_triggerKey))
 		return;
 
-	if (DetectImeComposition(targetWnd))
+	const bool isRemote = IsRemoteDesktopWindow(targetWnd);
+
+	if (!isRemote && DetectImeComposition(targetWnd))
 	{
-		SendVirtualKeyTap(VK_ESCAPE);
+		SendVirtualKeyTap(VK_ESCAPE, 8);
 		::Sleep(25);
 	}
 	else
 	{
-		SendVirtualKeyTap(VK_BACK);
-		SendVirtualKeyTap(VK_BACK);
-		::Sleep(25);
+		const DWORD holdMs = isRemote ? 15 : 8;
+		const DWORD gapMs = isRemote ? 25 : 10;
+		const DWORD settleMs = isRemote ? 65 : 25;
+
+		SendVirtualKeyTap(VK_BACK, holdMs);
+		::Sleep(gapMs);
+		SendVirtualKeyTap(VK_BACK, holdMs);
+		::Sleep(settleMs);
 	}
 }
 
