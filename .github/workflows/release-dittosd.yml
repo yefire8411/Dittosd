@@ -41,6 +41,7 @@ jobs:
           $vFile = $v.Replace('.', '_')
           "VERSION_DOT=$v" | Out-File -FilePath $env:GITHUB_ENV -Append
           "VERSION_FILE=$vFile" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "VERSION_FILENAME=$vFile" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Add MSBuild to PATH
         uses: microsoft/setup-msbuild@v2
