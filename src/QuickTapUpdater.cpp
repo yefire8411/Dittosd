@@ -3,6 +3,7 @@
 #include "QuickTapUpdater.h"
 #include <winhttp.h>
 #include <shellapi.h>
+#include <commctrl.h>
 #include <string>
 #include <vector>
 
@@ -576,4 +577,78 @@ UINT AFX_CDECL CQuickTapUpdater::UpdateWorkerThread(LPVOID pParam)
 		::PostMessage(mainHwnd, WM_CLOSE, 0, 0);
 	}
 	return 0;
+}
+
+static HRESULT CALLBACK AboutTaskDialogCallback(HWND /*hwnd*/, UINT msg, WPARAM /*wParam*/, LPARAM lParam, LONG_PTR /*lpRefData*/)
+{
+	if (msg == TDN_HYPERLINK_CLICKED && lParam != 0)
+	{
+		::ShellExecute(NULL, _T("open"), (LPCTSTR)lParam, NULL, NULL, SW_SHOWNORMAL);
+	}
+	return S_OK;
+}
+
+void CQuickTapUpdater::ShowAboutDialog(HWND mainHwnd)
+{
+	int maj = 0, minv = 0, pat = 0;
+	CString verText = _T("v3.25");
+	GetCurrentExeVersion(maj, minv, pat, verText);
+
+	CString mainInstruction;
+	mainInstruction.Format(_T("Dittosd %s（Ditto 快贴增强定制版）"), (LPCTSTR)verText);
+
+	CString content =
+		_T("作者：yefire8411（基于 Ditto / sabrogden 开源项目定制增强）\r\n")
+		_T("GitHub：<a href=\"https://github.com/yefire8411/Dittosd\">https://github.com/yefire8411/Dittosd</a>\r\n\r\n")
+		_T("核心增强功能：\r\n")
+		_T("• 快贴模式（原 VV 模式）：双击 ; / CapsLock / , / ` / v 光标旁无焦点弹出，默认 9 行（5~9 行可调），1-9/空格直贴、自动清理残留字符、支持过滤与纯文本/图片文件粘贴切换\r\n")
+		_T("• 一键转入搜索：快贴中按 Tab 或点击底部「搜索」按钮自动清理并呼出 Ditto 原生搜索\r\n")
+		_T("• 分辨率/DPI 与远程兼容：实时刷新 Per-Monitor DPI 防止窗口变大，兼容 RustDesk 等远程桌面退格与定位\r\n")
+		_T("• 系统增强：托盘一键「以管理员身份重启」、「管理员权限开机自启」（免 UAC）与「GitHub 自动更新」");
+
+	HMODULE hComCtl = ::GetModuleHandle(_T("Comctl32.dll"));
+	if (hComCtl == NULL)
+		hComCtl = ::LoadLibrary(_T("Comctl32.dll"));
+
+	typedef HRESULT(WINAPI* TaskDialogIndirectFn)(const TASKDIALOGCONFIG*, int*, int*, BOOL*);
+	TaskDialogIndirectFn pTaskDialogIndirect = hComCtl
+		? (TaskDialogIndirectFn)::GetProcAddress(hComCtl, "TaskDialogIndirect")
+		: NULL;
+
+	if (pTaskDialogIndirect != NULL)
+	{
+		TASKDIALOG_BUTTON buttons[1] = {
+			{ 1001, _T("打开 GitHub 主页") }
+		};
+		TASKDIALOGCONFIG tdc = {};
+		tdc.cbSize = sizeof(tdc);
+		tdc.hwndParent = mainHwnd;
+		tdc.dwFlags = TDF_ENABLE_HYPERLINKS | TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+		tdc.dwCommonButtons = TDCBF_CLOSE_BUTTON;
+		tdc.pszWindowTitle = _T("关于 Dittosd");
+		tdc.pszMainIcon = TD_INFORMATION_ICON;
+		tdc.pszMainInstruction = mainInstruction;
+		tdc.pszContent = content;
+		tdc.cButtons = 1;
+		tdc.pButtons = buttons;
+		tdc.pfCallback = AboutTaskDialogCallback;
+
+		int pressedBtn = 0;
+		if (SUCCEEDED(pTaskDialogIndirect(&tdc, &pressedBtn, NULL, NULL)) && pressedBtn == 1001)
+		{
+			::ShellExecute(NULL, _T("open"), _T("https://github.com/yefire8411/Dittosd"), NULL, NULL, SW_SHOWNORMAL);
+		}
+		return;
+	}
+
+	CString fallback;
+	fallback.Format(
+		_T("%s\n\n作者：yefire8411（基于 Ditto 定制增强）\nGitHub：https://github.com/yefire8411/Dittosd\n\n")
+		_T("功能：快贴模式（5~9行/多触发键/Tab搜索）、分辨率DPI防变大、RustDesk远程兼容、管理员自启、GitHub自动更新。\n\n")
+		_T("是否打开 GitHub 主页？"),
+		(LPCTSTR)mainInstruction);
+	if (::MessageBox(mainHwnd, fallback, _T("关于 Dittosd"), MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST) == IDYES)
+	{
+		::ShellExecute(NULL, _T("open"), _T("https://github.com/yefire8411/Dittosd"), NULL, NULL, SW_SHOWNORMAL);
+	}
 }

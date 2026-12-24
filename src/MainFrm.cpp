@@ -84,7 +84,7 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_MESSAGE(WM_QUICKTAP_TRIGGER, OnQuickTapTrigger)
 	ON_MESSAGE(WM_QUICKTAP_ACTION, OnQuickTapAction)
 	ON_MESSAGE(WM_QUICKTAP_CLOSE, OnQuickTapClose)
-	ON_COMMAND_RANGE(ID_QUICKTAP_ENABLE, ID_QUICKTAP_ADMIN_AUTOSTART, OnQuickTapCommand)
+	ON_COMMAND_RANGE(ID_QUICKTAP_ENABLE, ID_QUICKTAP_ABOUT, OnQuickTapCommand)
 
 	ON_WM_SETFOCUS()
 END_MESSAGE_MAP()
@@ -1289,6 +1289,7 @@ void CMainFrame::UpdateQuickTapTrayMenu()
 	pSubMenu->DeleteMenu(ID_QUICKTAP_RESTART_ADMIN, MF_BYCOMMAND);
 	pSubMenu->DeleteMenu(ID_QUICKTAP_ADMIN_AUTOSTART, MF_BYCOMMAND);
 	pSubMenu->DeleteMenu(ID_QUICKTAP_CHECK_UPDATE, MF_BYCOMMAND);
+	pSubMenu->DeleteMenu(ID_QUICKTAP_ABOUT, MF_BYCOMMAND);
 
 	int itemCount = pSubMenu->GetMenuItemCount();
 	for (int i = itemCount - 1; i >= 0; --i)
@@ -1393,6 +1394,7 @@ void CMainFrame::UpdateQuickTapTrayMenu()
 	pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_STRING | (adminAutoStart ? MF_CHECKED : MF_UNCHECKED),
 		ID_QUICKTAP_ADMIN_AUTOSTART, _T("管理员权限开机自启"));
 	pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_STRING, ID_QUICKTAP_CHECK_UPDATE, _T("检查更新（GitHub 自动更新）"));
+	pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_STRING, ID_QUICKTAP_ABOUT, _T("关于 Dittosd"));
 	pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_SEPARATOR);
 }
 
@@ -1458,6 +1460,9 @@ void CMainFrame::OnQuickTapCommand(UINT nID)
 		break;
 	case ID_QUICKTAP_CHECK_UPDATE:
 		CQuickTapUpdater::CheckForUpdatesAsync(m_hWnd);
+		break;
+	case ID_QUICKTAP_ABOUT:
+		CQuickTapUpdater::ShowAboutDialog(m_hWnd);
 		break;
 	default:
 		break;
