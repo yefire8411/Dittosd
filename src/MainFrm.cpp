@@ -84,7 +84,7 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_MESSAGE(WM_QUICKTAP_TRIGGER, OnQuickTapTrigger)
 	ON_MESSAGE(WM_QUICKTAP_ACTION, OnQuickTapAction)
 	ON_MESSAGE(WM_QUICKTAP_CLOSE, OnQuickTapClose)
-	ON_COMMAND_RANGE(ID_QUICKTAP_ENABLE, ID_QUICKTAP_CHECK_UPDATE, OnQuickTapCommand)
+	ON_COMMAND_RANGE(ID_QUICKTAP_ENABLE, ID_QUICKTAP_ADMIN_AUTOSTART, OnQuickTapCommand)
 
 	ON_WM_SETFOCUS()
 END_MESSAGE_MAP()
@@ -1285,7 +1285,11 @@ void CMainFrame::UpdateQuickTapTrayMenu()
 	if (pSubMenu == NULL)
 		return;
 
-	// Remove existing QuickTap submenu if present
+	// Remove existing QuickTap submenu and top-level custom items if present
+	pSubMenu->DeleteMenu(ID_QUICKTAP_RESTART_ADMIN, MF_BYCOMMAND);
+	pSubMenu->DeleteMenu(ID_QUICKTAP_ADMIN_AUTOSTART, MF_BYCOMMAND);
+	pSubMenu->DeleteMenu(ID_QUICKTAP_CHECK_UPDATE, MF_BYCOMMAND);
+
 	int itemCount = pSubMenu->GetMenuItemCount();
 	for (int i = itemCount - 1; i >= 0; --i)
 	{
@@ -1294,6 +1298,16 @@ void CMainFrame::UpdateQuickTapTrayMenu()
 		{
 			pSubMenu->DeleteMenu(i, MF_BYPOSITION);
 			break;
+		}
+	}
+	// Clean up consecutive separators near the bottom if any
+	itemCount = pSubMenu->GetMenuItemCount();
+	for (int i = itemCount - 1; i >= 1; --i)
+	{
+		if ((pSubMenu->GetMenuState(i, MF_BYPOSITION) & MF_SEPARATOR) &&
+			(pSubMenu->GetMenuState(i - 1, MF_BYPOSITION) & MF_SEPARATOR))
+		{
+			pSubMenu->DeleteMenu(i, MF_BYPOSITION);
 		}
 	}
 
@@ -1346,20 +1360,40 @@ void CMainFrame::UpdateQuickTapTrayMenu()
 		rowsMenu.AppendMenu(MF_STRING | (itemsPerPage == 9 ? MF_CHECKED : MF_UNCHECKED), ID_QUICKTAP_ROWS_9, _T("9 行（默认）"));
 		qtMenu.AppendMenu(MF_POPUP | MF_STRING, (UINT_PTR)rowsMenu.Detach(), _T("每页显示条数"));
 	}
-	qtMenu.AppendMenu(MF_SEPARATOR);
-	if (CQuickTapUpdater::IsRunningAsAdmin())
-	{
-		qtMenu.AppendMenu(MF_STRING | MF_GRAYED, ID_QUICKTAP_RESTART_ADMIN, _T("已以管理员权限运行"));
-	}
-	else
-	{
-		qtMenu.AppendMenu(MF_STRING, ID_QUICKTAP_RESTART_ADMIN, _T("以管理员身份重启"));
-	}
-	qtMenu.AppendMenu(MF_STRING, ID_QUICKTAP_CHECK_UPDATE, _T("检查更新（GitHub 自动更新）"));
 
 	UINT insertPos = (pSubMenu->GetMenuItemCount() >= 1) ? 1 : 0;
 	pSubMenu->InsertMenu(insertPos, MF_BYPOSITION | MF_POPUP | MF_STRING,
 		(UINT_PTR)qtMenu.Detach(), _T("快贴模式"));
+
+	// Insert admin & update actions on the top-level tray menu just above "Exit"
+	int exitPos = pSubMenu->GetMenuItemCount();
+	for (int i = 0; i < pSubMenu->GetMenuItemCount(); ++i)
+	{
+		if (pSubMenu->GetMenuItemID(i) == ID_FIRST_EXIT)
+		{
+			exitPos = i;
+			break;
+		}
+	}
+
+	UINT pos = (UINT)exitPos;
+	if (pos > 0 && !(pSubMenu->GetMenuState(pos - 1, MF_BYPOSITION) & MF_SEPARATOR))
+	{
+		pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_SEPARATOR);
+	}
+	if (CQuickTapUpdater::IsRunningAsAdmin())
+	{
+		pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_STRING | MF_GRAYED, ID_QUICKTAP_RESTART_ADMIN, _T("已以管理员权限运行"));
+	}
+	else
+	{
+		pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_STRING, ID_QUICKTAP_RESTART_ADMIN, _T("以管理员身份重启"));
+	}
+	const BOOL adminAutoStart = CGetSetOptions::GetQuickTapAdminAutoStart();
+	pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_STRING | (adminAutoStart ? MF_CHECKED : MF_UNCHECKED),
+		ID_QUICKTAP_ADMIN_AUTOSTART, _T("管理员权限开机自启"));
+	pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_STRING, ID_QUICKTAP_CHECK_UPDATE, _T("检查更新（GitHub 自动更新）"));
+	pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_SEPARATOR);
 }
 
 void CMainFrame::OnQuickTapCommand(UINT nID)
@@ -1418,6 +1452,9 @@ void CMainFrame::OnQuickTapCommand(UINT nID)
 		break;
 	case ID_QUICKTAP_RESTART_ADMIN:
 		CQuickTapUpdater::RestartAsAdmin(m_hWnd);
+		break;
+	case ID_QUICKTAP_ADMIN_AUTOSTART:
+		CQuickTapUpdater::SetAdminAutoStart(!CGetSetOptions::GetQuickTapAdminAutoStart());
 		break;
 	case ID_QUICKTAP_CHECK_UPDATE:
 		CQuickTapUpdater::CheckForUpdatesAsync(m_hWnd);

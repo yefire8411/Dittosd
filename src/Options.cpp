@@ -3351,3 +3351,13 @@ long CGetSetOptions::GetQuickTapItemsPerPage()
 	if (val > 9) val = 9;
 	return val;
 }
+
+void CGetSetOptions::SetQuickTapAdminAutoStart(BOOL val)
+{
+	SetProfileLong(_T("QuickTapAdminAutoStart"), val);
+}
+
+BOOL CGetSetOptions::GetQuickTapAdminAutoStart()
+{
+	return GetProfileLong(_T("QuickTapAdminAutoStart"), FALSE);
+}

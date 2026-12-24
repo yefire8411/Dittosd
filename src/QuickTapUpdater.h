@@ -5,6 +5,7 @@ class CQuickTapUpdater
 public:
 	static bool IsRunningAsAdmin();
 	static bool RestartAsAdmin(HWND mainHwnd);
+	static bool SetAdminAutoStart(bool enable);
 	static void CheckForUpdatesAsync(HWND mainHwnd);
 
 private:

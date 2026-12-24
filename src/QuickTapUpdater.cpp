@@ -49,6 +49,68 @@ bool CQuickTapUpdater::RestartAsAdmin(HWND mainHwnd)
 	return false;
 }
 
+bool CQuickTapUpdater::SetAdminAutoStart(bool enable)
+{
+	TCHAR exePath[MAX_PATH] = {};
+	if (::GetModuleFileName(NULL, exePath, MAX_PATH) == 0)
+		return false;
+
+	CString params;
+	if (enable)
+	{
+		params.Format(_T("/Create /TN \"DittosdAdminAutoStart\" /SC ONLOGON /RL HIGHEST /TR \"\\\"%s\\\"\" /F"), exePath);
+	}
+	else
+	{
+		params = _T("/Delete /TN \"DittosdAdminAutoStart\" /F");
+	}
+
+	SHELLEXECUTEINFO sei = {};
+	sei.cbSize = sizeof(sei);
+	sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+	sei.lpVerb = IsRunningAsAdmin() ? _T("open") : _T("runas");
+	sei.lpFile = _T("schtasks.exe");
+	sei.lpParameters = params;
+	sei.nShow = SW_HIDE;
+
+	if (!::ShellExecuteEx(&sei))
+		return false;
+
+	DWORD exitCode = 1;
+	if (sei.hProcess != NULL)
+	{
+		::WaitForSingleObject(sei.hProcess, 15000);
+		::GetExitCodeProcess(sei.hProcess, &exitCode);
+		::CloseHandle(sei.hProcess);
+	}
+
+	if (exitCode == 0)
+	{
+		CGetSetOptions::SetQuickTapAdminAutoStart(enable ? TRUE : FALSE);
+		if (enable)
+		{
+			// Remove standard HKCU Run entry to avoid launching two instances at logon
+			HKEY hKey = NULL;
+			if (::RegOpenKeyEx(HKEY_CURRENT_USER, _T("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+				0, KEY_SET_VALUE, &hKey) == ERROR_SUCCESS)
+			{
+				::RegDeleteValue(hKey, _T("Ditto"));
+				::RegCloseKey(hKey);
+			}
+		}
+		::MessageBox(NULL,
+			enable ? _T("已开启「管理员权限开机自启」（开机登录自动以最高权限静默启动，无 UAC 弹窗）。")
+			       : _T("已关闭「管理员权限开机自启」。"),
+			_T("Dittosd 开机自启"), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+		return true;
+	}
+
+	::MessageBox(NULL,
+		_T("设置管理员权限开机自启失败，请确认已同意管理员权限授权。"),
+		_T("Dittosd 开机自启"), MB_OK | MB_ICONWARNING | MB_TOPMOST);
+	return false;
+}
+
 static bool ParseVersionTriplet(const std::string& s, int& maj, int& minv, int& pat)
 {
 	maj = minv = pat = 0;
