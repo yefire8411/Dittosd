@@ -1393,7 +1393,6 @@ void CMainFrame::UpdateQuickTapTrayMenu()
 	const BOOL adminAutoStart = CGetSetOptions::GetQuickTapAdminAutoStart();
 	pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_STRING | (adminAutoStart ? MF_CHECKED : MF_UNCHECKED),
 		ID_QUICKTAP_ADMIN_AUTOSTART, _T("管理员权限开机自启"));
-	pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_STRING, ID_QUICKTAP_CHECK_UPDATE, _T("检查更新（GitHub 自动更新）"));
 	pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_STRING, ID_QUICKTAP_ABOUT, _T("关于 Dittosd"));
 	pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_SEPARATOR);
 }

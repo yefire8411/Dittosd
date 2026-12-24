@@ -617,8 +617,9 @@ void CQuickTapUpdater::ShowAboutDialog(HWND mainHwnd)
 
 	if (pTaskDialogIndirect != NULL)
 	{
-		TASKDIALOG_BUTTON buttons[1] = {
-			{ 1001, _T("打开 GitHub 主页") }
+		TASKDIALOG_BUTTON buttons[2] = {
+			{ 1001, _T("检查更新（GitHub 自动更新）") },
+			{ 1002, _T("打开 GitHub 主页") }
 		};
 		TASKDIALOGCONFIG tdc = {};
 		tdc.cbSize = sizeof(tdc);
@@ -629,14 +630,21 @@ void CQuickTapUpdater::ShowAboutDialog(HWND mainHwnd)
 		tdc.pszMainIcon = TD_INFORMATION_ICON;
 		tdc.pszMainInstruction = mainInstruction;
 		tdc.pszContent = content;
-		tdc.cButtons = 1;
+		tdc.cButtons = 2;
 		tdc.pButtons = buttons;
 		tdc.pfCallback = AboutTaskDialogCallback;
 
 		int pressedBtn = 0;
-		if (SUCCEEDED(pTaskDialogIndirect(&tdc, &pressedBtn, NULL, NULL)) && pressedBtn == 1001)
+		if (SUCCEEDED(pTaskDialogIndirect(&tdc, &pressedBtn, NULL, NULL)))
 		{
-			::ShellExecute(NULL, _T("open"), _T("https://github.com/yefire8411/Dittosd"), NULL, NULL, SW_SHOWNORMAL);
+			if (pressedBtn == 1001)
+			{
+				CheckForUpdatesAsync(mainHwnd);
+			}
+			else if (pressedBtn == 1002)
+			{
+				::ShellExecute(NULL, _T("open"), _T("https://github.com/yefire8411/Dittosd"), NULL, NULL, SW_SHOWNORMAL);
+			}
 		}
 		return;
 	}
