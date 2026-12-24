@@ -195,6 +195,11 @@ int CMainFrame::OnCreate(LPCREATESTRUCT lpCreateStruct)
     m_quickTapHook.Install(m_hWnd);
     UpdateQuickTapTrayMenu();
 
+    if (CGetSetOptions::GetQuickTapAutoCheckUpdate())
+    {
+        CQuickTapUpdater::CheckForUpdatesSilentAsync(m_hWnd);
+    }
+
     return 0;
 }
 

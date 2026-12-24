@@ -12,6 +12,16 @@
 
 static volatile LONG s_updateCheckInProgress = 0;
 
+struct AboutDialogState
+{
+	HWND mainHwnd;
+	HWND dlgHwnd;
+	bool closed;
+	AboutDialogState() : mainHwnd(NULL), dlgHwnd(NULL), closed(false) {}
+};
+
+static AboutDialogState* s_activeAbout = NULL;
+
 bool CQuickTapUpdater::IsRunningAsAdmin()
 {
 	BOOL isAdmin = FALSE;
@@ -90,7 +100,6 @@ bool CQuickTapUpdater::SetAdminAutoStart(bool enable)
 		CGetSetOptions::SetQuickTapAdminAutoStart(enable ? TRUE : FALSE);
 		if (enable)
 		{
-			// Remove standard HKCU Run entry to avoid launching two instances at logon
 			HKEY hKey = NULL;
 			if (::RegOpenKeyEx(HKEY_CURRENT_USER, _T("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
 				0, KEY_SET_VALUE, &hKey) == ERROR_SUCCESS)
@@ -159,7 +168,118 @@ static int CompareVersions(int a1, int a2, int a3, int b1, int b2, int b3)
 	return 0;
 }
 
-static bool WinHttpDownload(const std::wstring& url, std::string* outMemory, const CString* outFilePath, ULONGLONG expectedSize = 0)
+static void SetDialogFooter(AboutDialogState* st, const CString& text)
+{
+	if (st != NULL && !st->closed && st->dlgHwnd != NULL && ::IsWindow(st->dlgHwnd))
+	{
+		::SendMessage(st->dlgHwnd, TDM_SET_ELEMENT_TEXT, TDE_FOOTER, (LPARAM)(LPCTSTR)text);
+	}
+}
+
+static void SetDialogProgress(AboutDialogState* st, bool marquee, int percent)
+{
+	if (st == NULL || st->closed || st->dlgHwnd == NULL || !::IsWindow(st->dlgHwnd))
+		return;
+
+	if (marquee)
+	{
+		::SendMessage(st->dlgHwnd, TDM_SET_MARQUEE_PROGRESS_BAR, TRUE, 0);
+		::SendMessage(st->dlgHwnd, TDM_SET_PROGRESS_BAR_MARQUEE, TRUE, 30);
+	}
+	else
+	{
+		::SendMessage(st->dlgHwnd, TDM_SET_PROGRESS_BAR_MARQUEE, FALSE, 0);
+		::SendMessage(st->dlgHwnd, TDM_SET_MARQUEE_PROGRESS_BAR, FALSE, 0);
+		::SendMessage(st->dlgHwnd, TDM_SET_PROGRESS_BAR_RANGE, 0, MAKELPARAM(0, 100));
+		::SendMessage(st->dlgHwnd, TDM_SET_PROGRESS_BAR_POS, (WPARAM)percent, 0);
+	}
+}
+
+// Fetch latest release tag via github.com/releases/latest 302 Location (no API rate limit!)
+static bool FetchLatestTagViaRedirect(std::string& outTag, CString& outErr)
+{
+	HINTERNET hSession = ::WinHttpOpen(L"Dittosd-Updater/1.0",
+		WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+		WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+	if (!hSession)
+	{
+		outErr.Format(_T("初始化网络失败 (错误码 %lu)"), ::GetLastError());
+		return false;
+	}
+
+	::WinHttpSetTimeouts(hSession, 10000, 15000, 15000, 20000);
+
+	HINTERNET hConnect = ::WinHttpConnect(hSession, L"github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
+	if (!hConnect)
+	{
+		outErr.Format(_T("连接 github.com 失败 (错误码 %lu)"), ::GetLastError());
+		::WinHttpCloseHandle(hSession);
+		return false;
+	}
+
+	HINTERNET hRequest = ::WinHttpOpenRequest(hConnect, L"HEAD", L"/yefire8411/Dittosd/releases/latest",
+		NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
+	if (!hRequest)
+	{
+		outErr.Format(_T("创建请求失败 (错误码 %lu)"), ::GetLastError());
+		::WinHttpCloseHandle(hConnect);
+		::WinHttpCloseHandle(hSession);
+		return false;
+	}
+
+	DWORD noRedirect = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+	::WinHttpSetOption(hRequest, WINHTTP_OPTION_REDIRECT_POLICY, &noRedirect, sizeof(noRedirect));
+
+	bool ok = false;
+	if (::WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+		::WinHttpReceiveResponse(hRequest, NULL))
+	{
+		DWORD statusCode = 0;
+		DWORD statusSize = sizeof(statusCode);
+		::WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+			WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusSize, WINHTTP_NO_HEADER_INDEX);
+
+		if (statusCode >= 300 && statusCode < 400)
+		{
+			wchar_t loc[1024] = {};
+			DWORD locSize = sizeof(loc);
+			if (::WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_LOCATION,
+				WINHTTP_HEADER_NAME_BY_INDEX, loc, &locSize, WINHTTP_NO_HEADER_INDEX))
+			{
+				CStringA locA(loc);
+				int tagPos = locA.Find("/tag/");
+				if (tagPos >= 0)
+				{
+					CStringA tag = locA.Mid(tagPos + 5);
+					int qPos = tag.Find('?');
+					if (qPos >= 0) tag = tag.Left(qPos);
+					tag.Trim();
+					if (!tag.IsEmpty())
+					{
+						outTag = (LPCSTR)tag;
+						ok = true;
+					}
+				}
+			}
+		}
+		else
+		{
+			outErr.Format(_T("GitHub 返回异常状态码 HTTP %lu"), statusCode);
+		}
+	}
+	else
+	{
+		outErr.Format(_T("无法连接 GitHub (错误码 %lu)"), ::GetLastError());
+	}
+
+	::WinHttpCloseHandle(hRequest);
+	::WinHttpCloseHandle(hConnect);
+	::WinHttpCloseHandle(hSession);
+	return ok;
+}
+
+static bool WinHttpDownloadFile(const std::wstring& url, const CString& outFilePath,
+	AboutDialogState* st, const CString& verText, CString& outErr)
 {
 	URL_COMPONENTS uc = {};
 	uc.dwStructSize = sizeof(uc);
@@ -171,19 +291,26 @@ static bool WinHttpDownload(const std::wstring& url, std::string* outMemory, con
 	uc.dwUrlPathLength = _countof(path);
 
 	if (!::WinHttpCrackUrl(url.c_str(), (DWORD)url.size(), 0, &uc))
+	{
+		outErr = _T("下载地址格式无效");
 		return false;
+	}
 
 	HINTERNET hSession = ::WinHttpOpen(L"Dittosd-Updater/1.0",
 		WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
 		WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
 	if (!hSession)
+	{
+		outErr.Format(_T("初始化下载会话失败 (错误码 %lu)"), ::GetLastError());
 		return false;
+	}
 
 	::WinHttpSetTimeouts(hSession, 15000, 20000, 30000, 180000);
 
 	HINTERNET hConnect = ::WinHttpConnect(hSession, host, uc.nPort, 0);
 	if (!hConnect)
 	{
+		outErr.Format(_T("连接下载服务器失败 (错误码 %lu)"), ::GetLastError());
 		::WinHttpCloseHandle(hSession);
 		return false;
 	}
@@ -193,6 +320,7 @@ static bool WinHttpDownload(const std::wstring& url, std::string* outMemory, con
 		NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
 	if (!hRequest)
 	{
+		outErr.Format(_T("创建下载请求失败 (错误码 %lu)"), ::GetLastError());
 		::WinHttpCloseHandle(hConnect);
 		::WinHttpCloseHandle(hSession);
 		return false;
@@ -201,9 +329,7 @@ static bool WinHttpDownload(const std::wstring& url, std::string* outMemory, con
 	DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
 	::WinHttpSetOption(hRequest, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
 
-	const wchar_t* headers = (outFilePath != NULL)
-		? L"Accept: application/octet-stream\r\n"
-		: L"Accept: application/vnd.github+json\r\n";
+	const wchar_t* headers = L"Accept: application/octet-stream\r\n";
 	BOOL ok = ::WinHttpSendRequest(hRequest, headers, (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
 		::WinHttpReceiveResponse(hRequest, NULL);
 
@@ -215,7 +341,10 @@ static bool WinHttpDownload(const std::wstring& url, std::string* outMemory, con
 		::WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
 			WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusSize, WINHTTP_NO_HEADER_INDEX);
 		if (statusCode < 200 || statusCode >= 300)
+		{
+			outErr.Format(_T("下载失败 (HTTP %lu)"), statusCode);
 			ok = FALSE;
+		}
 
 		wchar_t clBuf[64] = {};
 		DWORD clSize = sizeof(clBuf);
@@ -225,24 +354,40 @@ static bool WinHttpDownload(const std::wstring& url, std::string* outMemory, con
 			contentLength = _wcstoui64(clBuf, NULL, 10);
 		}
 	}
+	else
+	{
+		outErr.Format(_T("连接下载服务器失败 (错误码 %lu)"), ::GetLastError());
+	}
 
 	HANDLE hFile = INVALID_HANDLE_VALUE;
-	if (ok && outFilePath != NULL)
+	if (ok)
 	{
-		hFile = ::CreateFile(*outFilePath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+		hFile = ::CreateFile(outFilePath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
 		if (hFile == INVALID_HANDLE_VALUE)
+		{
+			outErr = _T("创建临时更新文件失败");
 			ok = FALSE;
+		}
 	}
 
 	ULONGLONG totalBytes = 0;
+	DWORD lastUiTick = 0;
 	if (ok)
 	{
 		std::vector<char> chunk(65536);
 		for (;;)
 		{
+			if (st != NULL && st->closed)
+			{
+				outErr = _T("已取消下载");
+				ok = FALSE;
+				break;
+			}
+
 			DWORD avail = 0;
 			if (!::WinHttpQueryDataAvailable(hRequest, &avail))
 			{
+				outErr.Format(_T("下载中断 (错误码 %lu)"), ::GetLastError());
 				ok = FALSE;
 				break;
 			}
@@ -256,30 +401,45 @@ static bool WinHttpDownload(const std::wstring& url, std::string* outMemory, con
 			{
 				DWORD toRead = remaining > chunk.size() ? (DWORD)chunk.size() : remaining;
 				DWORD read = 0;
-				if (!::WinHttpReadData(hRequest, chunk.data(), toRead, &read))
+				if (!::WinHttpReadData(hRequest, chunk.data(), toRead, &read) || read == 0)
 				{
-					ok = FALSE;
-					break;
-				}
-				if (read == 0)
-				{
+					outErr.Format(_T("读取下载流中断 (错误码 %lu)"), ::GetLastError());
 					ok = FALSE;
 					break;
 				}
 				remaining -= read;
 				totalBytes += read;
 
-				if (outMemory != NULL)
+				DWORD written = 0;
+				if (!::WriteFile(hFile, chunk.data(), read, &written, NULL) || written != read)
 				{
-					outMemory->append(chunk.data(), read);
+					outErr = _T("写入临时文件失败");
+					ok = FALSE;
+					break;
 				}
-				if (hFile != INVALID_HANDLE_VALUE)
+
+				DWORD now = ::GetTickCount();
+				if (now - lastUiTick >= 120)
 				{
-					DWORD written = 0;
-					if (!::WriteFile(hFile, chunk.data(), read, &written, NULL) || written != read)
+					lastUiTick = now;
+					if (contentLength > 0)
 					{
-						ok = FALSE;
-						break;
+						int pct = (int)((totalBytes * 100) / contentLength);
+						if (pct > 100) pct = 100;
+						SetDialogProgress(st, false, pct);
+						CString status;
+						status.Format(_T("正在下载 %s... %d%% (%.2f / %.2f MB)"),
+							(LPCTSTR)verText, pct,
+							(double)totalBytes / (1024.0 * 1024.0),
+							(double)contentLength / (1024.0 * 1024.0));
+						SetDialogFooter(st, status);
+					}
+					else
+					{
+						CString status;
+						status.Format(_T("正在下载 %s... %.2f MB"),
+							(LPCTSTR)verText, (double)totalBytes / (1024.0 * 1024.0));
+						SetDialogFooter(st, status);
 					}
 				}
 			}
@@ -289,9 +449,12 @@ static bool WinHttpDownload(const std::wstring& url, std::string* outMemory, con
 	}
 
 	if (ok && contentLength > 0 && totalBytes != contentLength)
+	{
+		outErr.Format(_T("下载不完整 (%.2f / %.2f MB)，已保留当前版本"),
+			(double)totalBytes / (1024.0 * 1024.0),
+			(double)contentLength / (1024.0 * 1024.0));
 		ok = FALSE;
-	if (ok && expectedSize > 0 && totalBytes != expectedSize)
-		ok = FALSE;
+	}
 
 	if (hFile != INVALID_HANDLE_VALUE)
 		::CloseHandle(hFile);
@@ -301,62 +464,7 @@ static bool WinHttpDownload(const std::wstring& url, std::string* outMemory, con
 	return ok != FALSE;
 }
 
-static std::string ExtractJsonStringValue(const std::string& json, const std::string& key, size_t startPos = 0)
-{
-	std::string pattern = "\"" + key + "\"";
-	size_t pos = json.find(pattern, startPos);
-	if (pos == std::string::npos)
-		return "";
-	pos = json.find(':', pos + pattern.size());
-	if (pos == std::string::npos)
-		return "";
-	pos = json.find('"', pos + 1);
-	if (pos == std::string::npos)
-		return "";
-	size_t end = json.find('"', pos + 1);
-	if (end == std::string::npos)
-		return "";
-	return json.substr(pos + 1, end - pos - 1);
-}
-
-static ULONGLONG ExtractJsonUint64Before(const std::string& json, const std::string& key, size_t anchorPos)
-{
-	std::string pattern = "\"" + key + "\"";
-	size_t searchStart = (anchorPos > 2048) ? (anchorPos - 2048) : 0;
-	size_t pos = json.rfind(pattern, anchorPos);
-	if (pos == std::string::npos || pos < searchStart)
-		return 0;
-	pos = json.find(':', pos + pattern.size());
-	if (pos == std::string::npos || pos >= anchorPos)
-		return 0;
-	++pos;
-	while (pos < anchorPos && (json[pos] == ' ' || json[pos] == '\t'))
-		++pos;
-	return _strtoui64(json.c_str() + pos, NULL, 10);
-}
-
-static std::string FindDittoExeDownloadUrl(const std::string& json, ULONGLONG& outExpectedSize)
-{
-	outExpectedSize = 0;
-	size_t pos = 0;
-	while ((pos = json.find("\"browser_download_url\"", pos)) != std::string::npos)
-	{
-		std::string url = ExtractJsonStringValue(json, "browser_download_url", pos);
-		if (url.size() >= 10)
-		{
-			std::string tail = url.substr(url.size() - 10);
-			if (_stricmp(tail.c_str(), "/Ditto.exe") == 0)
-			{
-				outExpectedSize = ExtractJsonUint64Before(json, "size", pos);
-				return url;
-			}
-		}
-		pos += 22;
-	}
-	return "";
-}
-
-static bool VerifyDownloadedExe(const CString& path, ULONGLONG expectedSize)
+static bool VerifyDownloadedExe(const CString& path)
 {
 	HANDLE hFile = ::CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (hFile == INVALID_HANDLE_VALUE)
@@ -365,11 +473,6 @@ static bool VerifyDownloadedExe(const CString& path, ULONGLONG expectedSize)
 	LARGE_INTEGER fileSize = {};
 	BOOL sizeOk = ::GetFileSizeEx(hFile, &fileSize);
 	if (!sizeOk || fileSize.QuadPart < 2 * 1024 * 1024)
-	{
-		::CloseHandle(hFile);
-		return false;
-	}
-	if (expectedSize > 0 && (ULONGLONG)fileSize.QuadPart != expectedSize)
 	{
 		::CloseHandle(hFile);
 		return false;
@@ -482,39 +585,47 @@ void CQuickTapUpdater::CheckForUpdatesAsync(HWND mainHwnd)
 {
 	if (::InterlockedCompareExchange(&s_updateCheckInProgress, 1, 0) != 0)
 	{
-		::MessageBox(NULL, _T("正在检查更新中，请稍候..."), _T("Dittosd 检查更新"), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+		if (s_activeAbout != NULL)
+		{
+			SetDialogFooter(s_activeAbout, _T("正在检查或下载更新中，请稍候..."));
+		}
 		return;
 	}
 
 	AfxBeginThread(UpdateWorkerThread, (LPVOID)mainHwnd);
 }
 
-UINT AFX_CDECL CQuickTapUpdater::UpdateWorkerThread(LPVOID pParam)
+void CQuickTapUpdater::CheckForUpdatesSilentAsync(HWND mainHwnd)
+{
+	if (::InterlockedCompareExchange(&s_updateCheckInProgress, 1, 0) != 0)
+		return;
+
+	AfxBeginThread(SilentUpdateWorkerThread, (LPVOID)mainHwnd);
+}
+
+UINT AFX_CDECL CQuickTapUpdater::SilentUpdateWorkerThread(LPVOID pParam)
 {
 	HWND mainHwnd = (HWND)pParam;
+	::Sleep(5000);
 
-	std::string json;
-	const std::wstring apiUrl = L"https://api.github.com/repos/yefire8411/Dittosd/releases/latest";
-	if (!WinHttpDownload(apiUrl, &json, NULL) || json.empty())
+	if (mainHwnd == NULL || !::IsWindow(mainHwnd))
 	{
 		::InterlockedExchange(&s_updateCheckInProgress, 0);
-		::MessageBox(NULL,
-			_T("检查更新失败，无法连接 GitHub（请检查网络后重试）。"),
-			_T("Dittosd 检查更新"), MB_OK | MB_ICONWARNING | MB_TOPMOST);
 		return 0;
 	}
 
-	std::string tagName = ExtractJsonStringValue(json, "tag_name");
-	ULONGLONG expectedSize = 0;
-	std::string exeUrl = FindDittoExeDownloadUrl(json, expectedSize);
-
-	int remMaj = 0, remMin = 0, remPat = 0;
-	if (!ParseVersionTriplet(tagName, remMaj, remMin, remPat) || exeUrl.empty())
+	std::string tagName;
+	CString errMsg;
+	if (!FetchLatestTagViaRedirect(tagName, errMsg))
 	{
 		::InterlockedExchange(&s_updateCheckInProgress, 0);
-		::MessageBox(NULL,
-			_T("未在 GitHub Releases 找到可用的更新包。"),
-			_T("Dittosd 检查更新"), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+		return 0;
+	}
+
+	int remMaj = 0, remMin = 0, remPat = 0;
+	if (!ParseVersionTriplet(tagName, remMaj, remMin, remPat))
+	{
+		::InterlockedExchange(&s_updateCheckInProgress, 0);
 		return 0;
 	}
 
@@ -522,18 +633,15 @@ UINT AFX_CDECL CQuickTapUpdater::UpdateWorkerThread(LPVOID pParam)
 	CString curVerText = _T("未知");
 	GetCurrentExeVersion(curMaj, curMin, curPat, curVerText);
 
-	CString remVerText(tagName.c_str());
 	if (CompareVersions(curMaj, curMin, curPat, remMaj, remMin, remPat) >= 0)
 	{
 		::InterlockedExchange(&s_updateCheckInProgress, 0);
-		CString msg;
-		msg.Format(_T("当前已是最新版本（%s）。"), (LPCTSTR)curVerText);
-		::MessageBox(NULL, msg, _T("Dittosd 检查更新"), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
 		return 0;
 	}
 
+	CString remVerText(tagName.c_str());
 	CString prompt;
-	prompt.Format(_T("发现新版本 %s（当前版本 %s）。\n\n是否立即自动下载并更新重启？"),
+	prompt.Format(_T("发现 Dittosd 新版本 %s（当前版本 %s）。\n\n是否立即下载并自动更新重启？"),
 		(LPCTSTR)remVerText, (LPCTSTR)curVerText);
 	if (::MessageBox(NULL, prompt, _T("Dittosd 发现新版本"), MB_YESNO | MB_ICONQUESTION | MB_TOPMOST) != IDYES)
 	{
@@ -546,13 +654,16 @@ UINT AFX_CDECL CQuickTapUpdater::UpdateWorkerThread(LPVOID pParam)
 	CString tempExe;
 	tempExe.Format(_T("%sDittosd_update_%s.exe"), tempDir, (LPCTSTR)remVerText);
 
-	std::wstring wExeUrl(exeUrl.begin(), exeUrl.end());
-	if (!WinHttpDownload(wExeUrl, NULL, &tempExe, expectedSize) || !VerifyDownloadedExe(tempExe, expectedSize))
+	std::string urlA = "https://github.com/yefire8411/Dittosd/releases/download/" + tagName + "/Ditto.exe";
+	std::wstring wExeUrl(urlA.begin(), urlA.end());
+
+	CString dlErr;
+	if (!WinHttpDownloadFile(wExeUrl, tempExe, NULL, remVerText, dlErr) || !VerifyDownloadedExe(tempExe))
 	{
 		::DeleteFile(tempExe);
 		::InterlockedExchange(&s_updateCheckInProgress, 0);
 		::MessageBox(NULL,
-			_T("下载新版本失败或文件不完整，已保留当前版本（请检查网络后重试）。"),
+			dlErr.IsEmpty() ? _T("下载新版本失败或文件不完整，已保留当前版本。") : dlErr,
 			_T("Dittosd 自动更新"), MB_OK | MB_ICONERROR | MB_TOPMOST);
 		return 0;
 	}
@@ -565,13 +676,142 @@ UINT AFX_CDECL CQuickTapUpdater::UpdateWorkerThread(LPVOID pParam)
 	{
 		::DeleteFile(tempExe);
 		::InterlockedExchange(&s_updateCheckInProgress, 0);
-		::MessageBox(NULL,
-			_T("启动自动更新替换程序失败（可能是取消了权限授权）。"),
+		::MessageBox(NULL, _T("启动更新替换脚本失败（可能是取消了权限授权）。"),
 			_T("Dittosd 自动更新"), MB_OK | MB_ICONWARNING | MB_TOPMOST);
 		return 0;
 	}
 
 	::InterlockedExchange(&s_updateCheckInProgress, 0);
+	if (::IsWindow(mainHwnd))
+	{
+		::PostMessage(mainHwnd, WM_CLOSE, 0, 0);
+	}
+	return 0;
+}
+
+UINT AFX_CDECL CQuickTapUpdater::UpdateWorkerThread(LPVOID pParam)
+{
+	HWND mainHwnd = (HWND)pParam;
+	AboutDialogState* st = s_activeAbout;
+
+	SetDialogFooter(st, _T("正在检查更新..."));
+	SetDialogProgress(st, true, 0);
+
+	std::string tagName;
+	CString errMsg;
+	if (!FetchLatestTagViaRedirect(tagName, errMsg))
+	{
+		SetDialogProgress(st, false, 0);
+		CString failText;
+		failText.Format(_T("检查失败：%s（请检查网络或系统代理）"), (LPCTSTR)errMsg);
+		SetDialogFooter(st, failText);
+		if (st == NULL || st->closed)
+		{
+			::MessageBox(NULL, failText, _T("Dittosd 检查更新"), MB_OK | MB_ICONWARNING | MB_TOPMOST);
+		}
+		::InterlockedExchange(&s_updateCheckInProgress, 0);
+		return 0;
+	}
+
+	int remMaj = 0, remMin = 0, remPat = 0;
+	if (!ParseVersionTriplet(tagName, remMaj, remMin, remPat))
+	{
+		SetDialogProgress(st, false, 0);
+		SetDialogFooter(st, _T("检查失败：无法解析远程版本号"));
+		::InterlockedExchange(&s_updateCheckInProgress, 0);
+		return 0;
+	}
+
+	int curMaj = 0, curMin = 0, curPat = 0;
+	CString curVerText = _T("未知");
+	GetCurrentExeVersion(curMaj, curMin, curPat, curVerText);
+
+	CString remVerText(tagName.c_str());
+	if (CompareVersions(curMaj, curMin, curPat, remMaj, remMin, remPat) >= 0)
+	{
+		SetDialogProgress(st, false, 100);
+		CString okText;
+		okText.Format(_T("当前已是最新版本（%s）"), (LPCTSTR)curVerText);
+		SetDialogFooter(st, okText);
+		if (st == NULL || st->closed)
+		{
+			::MessageBox(NULL, okText, _T("Dittosd 检查更新"), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
+		}
+		::InterlockedExchange(&s_updateCheckInProgress, 0);
+		return 0;
+	}
+
+	SetDialogProgress(st, false, 0);
+	CString foundText;
+	foundText.Format(_T("发现新版本 %s（当前 %s），等待确认更新..."), (LPCTSTR)remVerText, (LPCTSTR)curVerText);
+	SetDialogFooter(st, foundText);
+
+	CString prompt;
+	prompt.Format(_T("发现新版本 %s（当前版本 %s）。\n\n是否立即下载并自动更新重启？"),
+		(LPCTSTR)remVerText, (LPCTSTR)curVerText);
+	HWND parentForMsg = (st != NULL && !st->closed && st->dlgHwnd != NULL) ? st->dlgHwnd : NULL;
+	if (::MessageBox(parentForMsg, prompt, _T("Dittosd 发现新版本"), MB_YESNO | MB_ICONQUESTION | MB_TOPMOST) != IDYES)
+	{
+		CString skipText;
+		skipText.Format(_T("有可用新版本 %s（当前 %s）"), (LPCTSTR)remVerText, (LPCTSTR)curVerText);
+		SetDialogFooter(st, skipText);
+		::InterlockedExchange(&s_updateCheckInProgress, 0);
+		return 0;
+	}
+
+	CString dlStart;
+	dlStart.Format(_T("正在下载 %s... 0%%"), (LPCTSTR)remVerText);
+	SetDialogFooter(st, dlStart);
+	SetDialogProgress(st, false, 0);
+
+	TCHAR tempDir[MAX_PATH] = {};
+	::GetTempPath(MAX_PATH, tempDir);
+	CString tempExe;
+	tempExe.Format(_T("%sDittosd_update_%s.exe"), tempDir, (LPCTSTR)remVerText);
+
+	std::string urlA = "https://github.com/yefire8411/Dittosd/releases/download/" + tagName + "/Ditto.exe";
+	std::wstring wExeUrl(urlA.begin(), urlA.end());
+
+	CString dlErr;
+	if (!WinHttpDownloadFile(wExeUrl, tempExe, st, remVerText, dlErr) || !VerifyDownloadedExe(tempExe))
+	{
+		::DeleteFile(tempExe);
+		SetDialogProgress(st, false, 0);
+		CString failDl;
+		if (dlErr.IsEmpty())
+			failDl = _T("下载文件校验未通过，已保留当前版本");
+		else
+			failDl = dlErr;
+		SetDialogFooter(st, failDl);
+		if (st == NULL || st->closed)
+		{
+			::MessageBox(NULL, failDl, _T("Dittosd 自动更新"), MB_OK | MB_ICONERROR | MB_TOPMOST);
+		}
+		::InterlockedExchange(&s_updateCheckInProgress, 0);
+		return 0;
+	}
+
+	SetDialogProgress(st, false, 100);
+	SetDialogFooter(st, _T("下载校验通过，正在替换并重启..."));
+
+	TCHAR currentExe[MAX_PATH] = {};
+	::GetModuleFileName(NULL, currentExe, MAX_PATH);
+	bool needElevation = !CanWriteToDirectory(currentExe);
+
+	if (!LaunchSelfUpdateScript(currentExe, tempExe, needElevation))
+	{
+		::DeleteFile(tempExe);
+		SetDialogProgress(st, false, 0);
+		SetDialogFooter(st, _T("启动更新脚本失败（可能是取消了权限授权）"));
+		::InterlockedExchange(&s_updateCheckInProgress, 0);
+		return 0;
+	}
+
+	::InterlockedExchange(&s_updateCheckInProgress, 0);
+	if (st != NULL && !st->closed && st->dlgHwnd != NULL && ::IsWindow(st->dlgHwnd))
+	{
+		::PostMessage(st->dlgHwnd, WM_CLOSE, 0, 0);
+	}
 	if (mainHwnd != NULL && ::IsWindow(mainHwnd))
 	{
 		::PostMessage(mainHwnd, WM_CLOSE, 0, 0);
@@ -579,11 +819,65 @@ UINT AFX_CDECL CQuickTapUpdater::UpdateWorkerThread(LPVOID pParam)
 	return 0;
 }
 
-static HRESULT CALLBACK AboutTaskDialogCallback(HWND /*hwnd*/, UINT msg, WPARAM /*wParam*/, LPARAM lParam, LONG_PTR /*lpRefData*/)
+static HRESULT CALLBACK AboutTaskDialogCallback(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LONG_PTR lpRefData)
 {
-	if (msg == TDN_HYPERLINK_CLICKED && lParam != 0)
+	AboutDialogState* st = reinterpret_cast<AboutDialogState*>(lpRefData);
+	if (msg == TDN_CREATED)
+	{
+		if (st != NULL)
+		{
+			st->dlgHwnd = hwnd;
+		}
+		// Center the About dialog on the current monitor work area
+		CRect rcDlg;
+		if (::GetWindowRect(hwnd, &rcDlg))
+		{
+			CPoint ptCursor;
+			::GetCursorPos(&ptCursor);
+			HMONITOR hMon = ::MonitorFromPoint(ptCursor, MONITOR_DEFAULTTONEAREST);
+			MONITORINFO mi = {};
+			mi.cbSize = sizeof(mi);
+			CRect rcWork(0, 0, ::GetSystemMetrics(SM_CXSCREEN), ::GetSystemMetrics(SM_CYSCREEN));
+			if (hMon != NULL && ::GetMonitorInfo(hMon, &mi))
+			{
+				rcWork = mi.rcWork;
+			}
+			int x = rcWork.left + (rcWork.Width() - rcDlg.Width()) / 2;
+			int y = rcWork.top + (rcWork.Height() - rcDlg.Height()) / 2;
+			::SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+		}
+	}
+	else if (msg == TDN_HYPERLINK_CLICKED && lParam != 0)
 	{
 		::ShellExecute(NULL, _T("open"), (LPCTSTR)lParam, NULL, NULL, SW_SHOWNORMAL);
+	}
+	else if (msg == TDN_BUTTON_CLICKED)
+	{
+		if (wParam == 1001)
+		{
+			if (st != NULL)
+			{
+				CQuickTapUpdater::CheckForUpdatesAsync(st->mainHwnd);
+			}
+			return S_FALSE; // Keep About dialog open to show live status & download progress
+		}
+		if (wParam == 1002)
+		{
+			::ShellExecute(NULL, _T("open"), _T("https://github.com/yefire8411/Dittosd"), NULL, NULL, SW_SHOWNORMAL);
+			return S_FALSE;
+		}
+	}
+	else if (msg == TDN_VERIFICATION_CLICKED)
+	{
+		CGetSetOptions::SetQuickTapAutoCheckUpdate(wParam != 0 ? TRUE : FALSE);
+	}
+	else if (msg == TDN_DESTROYED)
+	{
+		if (st != NULL)
+		{
+			st->closed = true;
+			st->dlgHwnd = NULL;
+		}
 	}
 	return S_OK;
 }
@@ -604,7 +898,10 @@ void CQuickTapUpdater::ShowAboutDialog(HWND mainHwnd)
 		_T("• 快贴模式（原 VV 模式）：双击 ; / CapsLock / , / ` / v 光标旁无焦点弹出，默认 9 行（5~9 行可调），1-9/空格直贴、自动清理残留字符、支持过滤与纯文本/图片文件粘贴切换\r\n")
 		_T("• 一键转入搜索：快贴中按 Tab 或点击底部「搜索」按钮自动清理并呼出 Ditto 原生搜索\r\n")
 		_T("• 分辨率/DPI 与远程兼容：实时刷新 Per-Monitor DPI 防止窗口变大，兼容 RustDesk 等远程桌面退格与定位\r\n")
-		_T("• 系统增强：托盘一键「以管理员身份重启」、「管理员权限开机自启」（免 UAC）与「GitHub 自动更新」");
+		_T("• 系统增强：托盘一键「以管理员身份重启」、「管理员权限开机自启」（免 UAC）与页内自动更新");
+
+	CString initialFooter;
+	initialFooter.Format(_T("当前版本：%s（点击上方「检查更新」检测新版本）"), (LPCTSTR)verText);
 
 	HMODULE hComCtl = ::GetModuleHandle(_T("Comctl32.dll"));
 	if (hComCtl == NULL)
@@ -617,42 +914,45 @@ void CQuickTapUpdater::ShowAboutDialog(HWND mainHwnd)
 
 	if (pTaskDialogIndirect != NULL)
 	{
+		AboutDialogState state;
+		state.mainHwnd = mainHwnd;
+		s_activeAbout = &state;
+
 		TASKDIALOG_BUTTON buttons[2] = {
-			{ 1001, _T("检查更新（GitHub 自动更新）") },
-			{ 1002, _T("打开 GitHub 主页") }
+			{ 1001, _T("检查更新") },
+			{ 1002, _T("在 GitHub 查看项目") }
 		};
 		TASKDIALOGCONFIG tdc = {};
 		tdc.cbSize = sizeof(tdc);
-		tdc.hwndParent = mainHwnd;
-		tdc.dwFlags = TDF_ENABLE_HYPERLINKS | TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW;
+		tdc.hwndParent = NULL;
+		tdc.dwFlags = TDF_ENABLE_HYPERLINKS | TDF_ALLOW_DIALOG_CANCELLATION | TDF_SHOW_PROGRESS_BAR;
+		if (CGetSetOptions::GetQuickTapAutoCheckUpdate())
+		{
+			tdc.dwFlags |= TDF_VERIFICATION_FLAG_CHECKED;
+		}
 		tdc.dwCommonButtons = TDCBF_CLOSE_BUTTON;
 		tdc.pszWindowTitle = _T("关于 Dittosd");
 		tdc.pszMainIcon = TD_INFORMATION_ICON;
 		tdc.pszMainInstruction = mainInstruction;
 		tdc.pszContent = content;
+		tdc.pszVerificationText = _T("启动时自动检查更新（发现新版本时提示）");
+		tdc.pszFooter = initialFooter;
 		tdc.cButtons = 2;
 		tdc.pButtons = buttons;
 		tdc.pfCallback = AboutTaskDialogCallback;
+		tdc.lpCallbackData = (LONG_PTR)&state;
 
 		int pressedBtn = 0;
-		if (SUCCEEDED(pTaskDialogIndirect(&tdc, &pressedBtn, NULL, NULL)))
-		{
-			if (pressedBtn == 1001)
-			{
-				CheckForUpdatesAsync(mainHwnd);
-			}
-			else if (pressedBtn == 1002)
-			{
-				::ShellExecute(NULL, _T("open"), _T("https://github.com/yefire8411/Dittosd"), NULL, NULL, SW_SHOWNORMAL);
-			}
-		}
+		pTaskDialogIndirect(&tdc, &pressedBtn, NULL, NULL);
+
+		state.closed = true;
+		s_activeAbout = NULL;
 		return;
 	}
 
 	CString fallback;
 	fallback.Format(
 		_T("%s\n\n作者：yefire8411（基于 Ditto 定制增强）\nGitHub：https://github.com/yefire8411/Dittosd\n\n")
-		_T("功能：快贴模式（5~9行/多触发键/Tab搜索）、分辨率DPI防变大、RustDesk远程兼容、管理员自启、GitHub自动更新。\n\n")
 		_T("是否打开 GitHub 主页？"),
 		(LPCTSTR)mainInstruction);
 	if (::MessageBox(mainHwnd, fallback, _T("关于 Dittosd"), MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST) == IDYES)

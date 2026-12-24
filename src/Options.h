@@ -759,6 +759,8 @@ public:
 	static long GetQuickTapItemsPerPage();
 	static void SetQuickTapAdminAutoStart(BOOL val);
 	static BOOL GetQuickTapAdminAutoStart();
+	static void SetQuickTapAutoCheckUpdate(BOOL val);
+	static BOOL GetQuickTapAutoCheckUpdate();
 };
 
 // global for easy access and for initialization of fast access variables

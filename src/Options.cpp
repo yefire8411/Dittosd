@@ -3361,3 +3361,13 @@ BOOL CGetSetOptions::GetQuickTapAdminAutoStart()
 {
 	return GetProfileLong(_T("QuickTapAdminAutoStart"), FALSE);
 }
+
+void CGetSetOptions::SetQuickTapAutoCheckUpdate(BOOL val)
+{
+	SetProfileLong(_T("QuickTapAutoCheckUpdate"), val);
+}
+
+BOOL CGetSetOptions::GetQuickTapAutoCheckUpdate()
+{
+	return GetProfileLong(_T("QuickTapAutoCheckUpdate"), TRUE);
+}
