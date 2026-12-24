@@ -29,7 +29,8 @@ enum QuickTapAction : WPARAM
 	QT_ACT_DOWN     = 12,
 	QT_ACT_PREV_PAGE = 13,
 	QT_ACT_NEXT_PAGE = 14,
-	QT_ACT_CANCEL   = 15
+	QT_ACT_CANCEL   = 15,
+	QT_ACT_OPEN_SEARCH = 16
 };
 
 class CQuickTapHook

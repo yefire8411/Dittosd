@@ -241,11 +241,16 @@ LRESULT CQuickTapHook::HandleKeyboard(WPARAM wParam, const KBDLLHOOKSTRUCT* pKb)
 			{
 				action = QT_ACT_CANCEL;
 			}
+			else if (vk == VK_TAB)
+			{
+				action = QT_ACT_OPEN_SEARCH;
+			}
 		}
 
 		if (action != 0)
 		{
 			if (action == QT_ACT_CANCEL || action == QT_ACT_CONFIRM ||
+				action == QT_ACT_OPEN_SEARCH ||
 				(action >= QT_ACT_SELECT_1 && action <= QT_ACT_SELECT_9))
 			{
 				m_popupVisible = false;

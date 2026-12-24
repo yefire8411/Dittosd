@@ -31,6 +31,8 @@ CQuickTapPopupWnd::CQuickTapPopupWnd()
 	, m_currentPage(0)
 	, m_selectedIndex(0)
 	, m_hoverIndex(-1)
+	, m_hoverSearchBtn(false)
+	, m_rcSearchBtn(0, 0, 0, 0)
 	, m_triggerKey(QT_KEY_SEMICOLON)
 	, m_targetHwnd(NULL)
 	, m_pHook(NULL)
@@ -211,6 +213,7 @@ void CQuickTapPopupWnd::LoadItems()
 	m_currentPage = 0;
 	m_selectedIndex = 0;
 	m_hoverIndex = -1;
+	m_hoverSearchBtn = false;
 
 	const BOOL textAndImageOnly = CGetSetOptions::GetQuickTapTextAndImageOnly();
 	const int maxItems = ItemsPerPage() * MAX_PAGES;
@@ -712,10 +715,24 @@ void CQuickTapPopupWnd::HandleAction(WPARAM action)
 			Invalidate(FALSE);
 		}
 		break;
+	case QT_ACT_OPEN_SEARCH:
+		OpenDittoSearch();
+		break;
 	case QT_ACT_CANCEL:
 	default:
 		HidePopup();
 		break;
+	}
+}
+
+void CQuickTapPopupWnd::OpenDittoSearch()
+{
+	const HWND targetWnd = m_targetHwnd;
+	HidePopup();
+	SendCleanupKeysIfNeeded(targetWnd);
+	if (theApp.m_pMainWnd != NULL && ::IsWindow(theApp.m_pMainWnd->GetSafeHwnd()))
+	{
+		::PostMessage(theApp.m_pMainWnd->GetSafeHwnd(), WM_OPEN_CLOSE_WINDOW, TRUE, 0);
 	}
 }
 
@@ -902,10 +919,12 @@ int CQuickTapPopupWnd::OnMouseActivate(CWnd* /*pDesktopWnd*/, UINT /*nHitTest*/,
 
 void CQuickTapPopupWnd::OnMouseMove(UINT /*nFlags*/, CPoint point)
 {
-	int row = HitTestRow(point);
-	if (row != m_hoverIndex)
+	bool overSearch = (!m_rcSearchBtn.IsRectEmpty() && m_rcSearchBtn.PtInRect(point));
+	int row = overSearch ? -1 : HitTestRow(point);
+	if (row != m_hoverIndex || overSearch != m_hoverSearchBtn)
 	{
 		m_hoverIndex = row;
+		m_hoverSearchBtn = overSearch;
 		if (row >= 0)
 		{
 			m_selectedIndex = row;
@@ -916,6 +935,11 @@ void CQuickTapPopupWnd::OnMouseMove(UINT /*nFlags*/, CPoint point)
 
 void CQuickTapPopupWnd::OnLButtonDown(UINT /*nFlags*/, CPoint point)
 {
+	if (!m_rcSearchBtn.IsRectEmpty() && m_rcSearchBtn.PtInRect(point))
+	{
+		OpenDittoSearch();
+		return;
+	}
 	int row = HitTestRow(point);
 	if (row >= 0)
 	{
@@ -1035,16 +1059,25 @@ void CQuickTapPopupWnd::OnPaint()
 		memDC.SelectObject(pOldFont);
 	}
 
-	// Footer hint bar
+	// Footer hint bar + clickable "Search (Tab)" button
 	int footerTop = rc.bottom - ScaleDpi(22);
 	memDC.FillSolidRect(1, footerTop, rc.Width() - 2, 1, RGB(230, 234, 240));
 
-	CRect rcFooter(ScaleDpi(10), footerTop + 2, rc.right - ScaleDpi(10), rc.bottom - 2);
+	int searchBtnW = ScaleDpi(76);
+	m_rcSearchBtn = CRect(rc.right - searchBtnW - ScaleDpi(6), footerTop + ScaleDpi(3),
+		rc.right - ScaleDpi(6), rc.bottom - ScaleDpi(3));
+
+	CRect rcFooter(ScaleDpi(10), footerTop + 2, m_rcSearchBtn.left - ScaleDpi(4), rc.bottom - 2);
 	CFont* pOldFont = memDC.SelectObject(&m_fontSmall);
 	memDC.SetTextColor(RGB(130, 138, 150));
 	CString footer;
-	footer.Format(_T("快贴 %d/%d 页  1-%d/空格上屏  -/=翻页  Esc取消"), m_currentPage + 1, PageCount(), ItemsPerPage());
-	memDC.DrawText(footer, &rcFooter, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+	footer.Format(_T("%d/%d页 1-%d/空格 -/=翻页"), m_currentPage + 1, PageCount(), ItemsPerPage());
+	memDC.DrawText(footer, &rcFooter, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+	// Draw clickable search pill button
+	memDC.FillSolidRect(&m_rcSearchBtn, m_hoverSearchBtn ? RGB(210, 229, 255) : RGB(236, 241, 248));
+	memDC.SetTextColor(m_hoverSearchBtn ? RGB(15, 80, 185) : RGB(55, 95, 165));
+	memDC.DrawText(_T("搜索 (Tab)"), &m_rcSearchBtn, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 	memDC.SelectObject(pOldFont);
 
 	dc.BitBlt(0, 0, rc.Width(), rc.Height(), &memDC, 0, 0, SRCCOPY);

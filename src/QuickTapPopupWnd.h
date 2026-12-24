@@ -45,6 +45,7 @@ public:
 	bool IsPopupVisible() const;
 
 	void HandleAction(WPARAM action);
+	void OpenDittoSearch();
 
 protected:
 	afx_msg void OnPaint();
@@ -85,6 +86,8 @@ private:
 	int m_currentPage;
 	int m_selectedIndex; // 0 .. CurrentPageItemCount()-1
 	int m_hoverIndex;
+	bool m_hoverSearchBtn;
+	CRect m_rcSearchBtn;
 	long m_triggerKey;
 	HWND m_targetHwnd;
 	CQuickTapHook* m_pHook;
