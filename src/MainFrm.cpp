@@ -84,7 +84,7 @@ BEGIN_MESSAGE_MAP(CMainFrame, CFrameWnd)
 	ON_MESSAGE(WM_QUICKTAP_TRIGGER, OnQuickTapTrigger)
 	ON_MESSAGE(WM_QUICKTAP_ACTION, OnQuickTapAction)
 	ON_MESSAGE(WM_QUICKTAP_CLOSE, OnQuickTapClose)
-	ON_COMMAND_RANGE(ID_QUICKTAP_ENABLE, ID_QUICKTAP_ROWS_9, OnQuickTapCommand)
+	ON_COMMAND_RANGE(ID_QUICKTAP_ENABLE, ID_QUICKTAP_CHECK_UPDATE, OnQuickTapCommand)
 
 	ON_WM_SETFOCUS()
 END_MESSAGE_MAP()
@@ -1346,6 +1346,16 @@ void CMainFrame::UpdateQuickTapTrayMenu()
 		rowsMenu.AppendMenu(MF_STRING | (itemsPerPage == 9 ? MF_CHECKED : MF_UNCHECKED), ID_QUICKTAP_ROWS_9, _T("9 行（默认）"));
 		qtMenu.AppendMenu(MF_POPUP | MF_STRING, (UINT_PTR)rowsMenu.Detach(), _T("每页显示条数"));
 	}
+	qtMenu.AppendMenu(MF_SEPARATOR);
+	if (CQuickTapUpdater::IsRunningAsAdmin())
+	{
+		qtMenu.AppendMenu(MF_STRING | MF_GRAYED, ID_QUICKTAP_RESTART_ADMIN, _T("已以管理员权限运行"));
+	}
+	else
+	{
+		qtMenu.AppendMenu(MF_STRING, ID_QUICKTAP_RESTART_ADMIN, _T("以管理员身份重启"));
+	}
+	qtMenu.AppendMenu(MF_STRING, ID_QUICKTAP_CHECK_UPDATE, _T("检查更新（GitHub 自动更新）"));
 
 	UINT insertPos = (pSubMenu->GetMenuItemCount() >= 1) ? 1 : 0;
 	pSubMenu->InsertMenu(insertPos, MF_BYPOSITION | MF_POPUP | MF_STRING,
@@ -1405,6 +1415,12 @@ void CMainFrame::OnQuickTapCommand(UINT nID)
 	case ID_QUICKTAP_ROWS_8:
 	case ID_QUICKTAP_ROWS_9:
 		CGetSetOptions::SetQuickTapItemsPerPage(5 + (long)(nID - ID_QUICKTAP_ROWS_5));
+		break;
+	case ID_QUICKTAP_RESTART_ADMIN:
+		CQuickTapUpdater::RestartAsAdmin(m_hWnd);
+		break;
+	case ID_QUICKTAP_CHECK_UPDATE:
+		CQuickTapUpdater::CheckForUpdatesAsync(m_hWnd);
 		break;
 	default:
 		break;

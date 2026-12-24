@@ -84,7 +84,8 @@ jobs:
             ### Dittosd ${{ github.ref_name }}
 
             - **快贴模式（原 VV 模式）**：默认双击 `;`（支持 `CapsLock` / `,` / `` ` `` / `v`）在光标旁呼出无焦点候选窗，默认显示 **9 行**（托盘菜单支持 **5~9 行** 可调），支持 `1-9` / `空格` / `回车` / 鼠标点击上屏、自动清理残留字符、只显示文字和图片、纯文本粘贴及图片文件粘贴方式切换。
-            - **分辨率/DPI 窗口防变大修复**：切换分辨率或跨屏 DPI 时自动刷新目标屏幕 DPI 并钳位到工作区安全比例（`65% × 75%`）。
+            - **分辨率/DPI 窗口防变大与远程桌面兼容**：主窗口与快贴候选窗均实时刷新 Per-Monitor DPI 并钳位到工作区安全比例；兼容 RustDesk / mstsc / ToDesk / AnyDesk 退格清理（补齐 `wScan` 扫描码与按键节拍）并修复远程窗口/伪光标弹窗跑到最左上角的问题。
+            - **一键提权与 GitHub 自动更新**：托盘「快贴模式」菜单新增「以管理员身份重启」与「检查更新（GitHub 自动更新）」，手动检查确认后自动下载替换并重启到最新版。
 
             #### 下载说明
             - **便携版 ZIP（推荐免安装）**：`DittosdPortable_${{ env.VERSION_FILE }}.zip`
@@ -94,7 +95,8 @@ jobs:
             ---
 
             - **QuickTap Mode (VV-style)**: Double-tap `;` (or `CapsLock` / `,` / `` ` `` / `v`) to open a non-activating popup at the caret. Configurable **5–9 rows** (default 9), `1–9` / `Space` / `Enter` / click to paste, automatic residual cleanup, text/image filtering, and plain-text/image-file paste modes.
-            - **Resolution/DPI Resize Fix**: Refreshes target monitor DPI and clamps the QuickPaste window to `65% × 75%` of the work area on resolution/DPI changes.
+            - **Resolution/DPI & Remote Desktop Fixes**: Refreshes Per-Monitor DPI and clamps both windows to the work area; fixes RustDesk/RDP residual `;` cleanup (`wScan` + timing) and bogus top-left popup positioning.
+            - **Restart as Admin & Auto-Updater**: Added "Restart as Administrator" and manual "Check for Updates" (auto-downloads, replaces, and restarts from this GitHub repo) in the tray submenu.
 
             #### Download Guide
             - **Portable ZIP (Recommended, no install)**: `DittosdPortable_${{ env.VERSION_FILE }}.zip`

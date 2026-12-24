@@ -25,15 +25,15 @@
      - **粘贴为纯文本（图片除外）**（默认开启）：文字去格式粘贴，剪贴板截图原样粘贴，普通文件粘贴文件路径；
      - **图片文件粘贴方式**（默认粘贴图片）：可自由切换「粘贴图片」或「粘贴路径」。
 2. **系统托盘「快贴模式」快捷配置菜单**
-   - 右键点击系统托盘 Ditto 图标 → **快贴模式**，即可一站式开关快贴、切换触发键、调整过滤/纯文本/图片文件粘贴方式以及设置每页显示 **5~9 行**，所有选项即时生效并自动持久化。
-3. **修复分辨率 / DPI 变化导致窗口变大（含主弹窗与快贴候选窗）**
+   - 右键点击系统托盘 Ditto 图标 → **快贴模式**，即可一站式开关快贴、切换触发键、调整过滤/纯文本/图片文件粘贴方式、设置每页显示 **5~9 行**，并支持 **「以管理员身份重启」**（一键应对管理员权限软件）与 **「检查更新（GitHub 自动更新）」**（手动检测本仓库最新 Release，确认后自动下载替换并重启）。
+3. **修复分辨率 / DPI 变化与远程桌面兼容问题**
    - 在分辨率变更与跨屏 DPI 切换时主动刷新目标显示器实时 DPI（Per-Monitor DPI）并自动重建快贴字体，避免二次放大或沿用旧缩放倍率；
-   - 增加当前显示器工作区安全尺寸上限钳位，切换任何分辨率都不会再撑爆屏幕。
-   - 兼容 RustDesk / mstsc / ToDesk / AnyDesk 等远程桌面客户端：退格清理补齐硬件扫描码 `wScan` 与按键节拍缓冲，解决远程连接下残留两个 `;` 未被删除的问题。
-4. **直接下载发布版（最新 `v3.25.5`）**
-   - **便携版 ZIP（推荐免安装）**：[DittosdPortable_3_25_5_0.zip](https://github.com/yefire8411/Dittosd/releases/download/v3.25.5/DittosdPortable_3_25_5_0.zip)
-   - **64 位安装包**：[DittoSetup_.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.5/DittoSetup_.exe)
-   - **独立主程序（直接覆盖）**：[Ditto.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.5/Ditto.exe)
+   - 增加当前显示器工作区安全尺寸上限钳位，切换任何分辨率都不会再撑爆屏幕；
+   - 兼容 RustDesk / mstsc / ToDesk / AnyDesk 等远程桌面客户端：退格清理补齐硬件扫描码 `wScan` 与按键节拍缓冲（解决远程连接残留两个 `;` 未删问题），远程窗口及伪左上角光标自动跟随鼠标指针弹出。
+4. **直接下载发布版（最新 `v3.25.6`）**
+   - **便携版 ZIP（推荐免安装）**：[DittosdPortable_3_25_6_0.zip](https://github.com/yefire8411/Dittosd/releases/download/v3.25.6/DittosdPortable_3_25_6_0.zip)
+   - **64 位安装包**：[DittoSetup_.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.6/DittoSetup_.exe)
+   - **独立主程序（直接覆盖）**：[Ditto.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.6/Ditto.exe)
    - 查看全部版本：[GitHub Releases](https://github.com/yefire8411/Dittosd/releases/latest)
 
 ---
@@ -59,14 +59,14 @@ A lightweight custom fork of [Ditto](https://github.com/sabrogden/Ditto) that ke
      - **Paste as Plain Text (except images)** (on by default): Strips rich formatting for text, keeps clipboard images intact, and pastes file paths for regular files;
      - **Image File Paste Mode** (default: paste image): Choose between pasting image files as images or as file paths.
 2. **System Tray "QuickTap Mode" Submenu**
-   - Right-click the Ditto tray icon → **快贴模式 (QuickTap Mode)** to toggle QuickTap, change the trigger key, configure filtering/plain-text/image-file behavior, and choose **5–9 rows per page** with instant persistence.
+   - Right-click the Ditto tray icon → **快贴模式 (QuickTap Mode)** to toggle QuickTap, change the trigger key, configure filtering/plain-text/image-file behavior, choose **5–9 rows per page**, **Restart as Administrator** (for elevated apps), and **Check for Updates** (manually check this GitHub repo and auto-download/replace/restart on confirmation).
 3. **Resolution/DPI Window Size Fix & Remote Desktop Compatibility**
    - Refreshes the target monitor's real-time Per-Monitor DPI and rebuilds QuickTap fonts on resolution/DPI changes, clamping both the main window and QuickTap popup safely to the monitor work area.
-   - Adds hardware scan codes (`wScan`) and proper key timing for remote desktop clients (RustDesk, mstsc, ToDesk, AnyDesk, etc.) so residual `;` characters are reliably cleared over remote sessions.
-4. **Direct Release Downloads (Latest `v3.25.5`)**
-   - **Portable ZIP (Recommended, no install)**: [DittosdPortable_3_25_5_0.zip](https://github.com/yefire8411/Dittosd/releases/download/v3.25.5/DittosdPortable_3_25_5_0.zip)
-   - **64-bit Installer**: [DittoSetup_.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.5/DittoSetup_.exe)
-   - **Standalone Executable (Drop-in replacement)**: [Ditto.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.5/Ditto.exe)
+   - Full remote desktop compatibility (RustDesk, mstsc, ToDesk, AnyDesk, etc.): includes hardware scan codes (`wScan`) with proper key timing to reliably clear residual `;` characters, and automatically falls back to cursor position when remote/self-drawn windows report bogus top-left carets.
+4. **Direct Release Downloads (Latest `v3.25.6`)**
+   - **Portable ZIP (Recommended, no install)**: [DittosdPortable_3_25_6_0.zip](https://github.com/yefire8411/Dittosd/releases/download/v3.25.6/DittosdPortable_3_25_6_0.zip)
+   - **64-bit Installer**: [DittoSetup_.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.6/DittoSetup_.exe)
+   - **Standalone Executable (Drop-in replacement)**: [Ditto.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.6/Ditto.exe)
    - All releases: [GitHub Releases](https://github.com/yefire8411/Dittosd/releases/latest)
 
 ---

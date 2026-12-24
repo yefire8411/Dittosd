@@ -707,6 +707,7 @@
     <ClCompile Include="src\QuickPasteKeyboard.cpp" />
     <ClCompile Include="src\QuickTapHook.cpp" />
     <ClCompile Include="src\QuickTapPopupWnd.cpp" />
+    <ClCompile Include="src\QuickTapUpdater.cpp" />
     <ClCompile Include="src\RecieveFile.cpp" />
     <ClCompile Include="src\RecieveSocket.cpp" />
     <ClCompile Include="src\RegExFilterHelper.cpp" />
@@ -922,6 +923,7 @@
     <ClInclude Include="src\QuickPasteKeyboard.h" />
     <ClInclude Include="src\QuickTapHook.h" />
     <ClInclude Include="src\QuickTapPopupWnd.h" />
+    <ClInclude Include="src\QuickTapUpdater.h" />
     <ClInclude Include="src\RecieveFile.h" />
     <ClInclude Include="src\RecieveSocket.h" />
     <ClInclude Include="src\RegExFilterHelper.h" />

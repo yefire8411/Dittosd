@@ -569,7 +569,35 @@ void CQuickTapPopupWnd::ShowAtCaret(long triggerKey)
 		return;
 	}
 
-	CPoint pt = theApp.m_activeWnd.FocusCaret();
+	CPoint pt(-1, -1);
+	const bool isRemote = IsRemoteDesktopWindow(m_targetHwnd);
+	if (!isRemote)
+	{
+		pt = theApp.m_activeWnd.FocusCaret();
+
+		// Guard against bogus top-left coordinates reported by self-drawn/Electron/Flutter windows
+		if (pt.x != -1 && pt.y != -1)
+		{
+			bool invalidCaret = (pt.x <= 5 && pt.y <= 5);
+			CRect rcTarget;
+			if (!invalidCaret && m_targetHwnd != NULL && ::GetWindowRect(m_targetHwnd, &rcTarget))
+			{
+				if (!rcTarget.PtInRect(pt))
+				{
+					invalidCaret = true;
+				}
+				else if ((pt.x - rcTarget.left) <= 12 && (pt.y - rcTarget.top) <= 12)
+				{
+					invalidCaret = true;
+				}
+			}
+			if (invalidCaret)
+			{
+				pt.SetPoint(-1, -1);
+			}
+		}
+	}
+
 	if (pt.x == -1 || pt.y == -1 || (pt.x == 0 && pt.y == 0))
 	{
 		::GetCursorPos(&pt);

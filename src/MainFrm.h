@@ -11,6 +11,7 @@
 #include "EditFrameWnd.h"
 #include "QuickTapHook.h"
 #include "QuickTapPopupWnd.h"
+#include "QuickTapUpdater.h"
 
 #define ID_QUICKTAP_ENABLE              34501
 #define ID_QUICKTAP_KEY_SEMICOLON       34502
@@ -27,6 +28,8 @@
 #define ID_QUICKTAP_ROWS_7              34513
 #define ID_QUICKTAP_ROWS_8              34514
 #define ID_QUICKTAP_ROWS_9              34515
+#define ID_QUICKTAP_RESTART_ADMIN       34516
+#define ID_QUICKTAP_CHECK_UPDATE        34517
 
 #define CLOSE_WINDOW_TIMER				1	
 #define HIDE_ICON_TIMER					2
