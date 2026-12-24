@@ -32,10 +32,10 @@
    - 在分辨率变更与跨屏 DPI 切换时主动刷新目标显示器实时 DPI（Per-Monitor DPI）并自动重建快贴字体，避免二次放大或沿用旧缩放倍率；
    - 增加当前显示器工作区安全尺寸上限钳位，切换任何分辨率都不会再撑爆屏幕；
    - 兼容 RustDesk / mstsc / ToDesk / AnyDesk 等远程桌面客户端：退格清理补齐硬件扫描码 `wScan` 与按键节拍缓冲（解决远程连接残留两个 `;` 未删问题），远程窗口及伪左上角光标自动跟随鼠标指针弹出。
-4. **直接下载发布版（最新 `v3.25.8`）**
-   - **便携版 ZIP（推荐免安装）**：[DittosdPortable_3_25_8_0.zip](https://github.com/yefire8411/Dittosd/releases/download/v3.25.8/DittosdPortable_3_25_8_0.zip)
-   - **64 位安装包**：[DittoSetup_3_25_8_0.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.8/DittoSetup_3_25_8_0.exe)
-   - **独立主程序（直接覆盖）**：[Ditto.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.8/Ditto.exe)
+4. **直接下载发布版（最新 `v3.25.9`）**
+   - **便携版 ZIP（推荐免安装）**：[DittosdPortable_3_25_9_0.zip](https://github.com/yefire8411/Dittosd/releases/download/v3.25.9/DittosdPortable_3_25_9_0.zip)
+   - **64 位安装包**：[DittoSetup_3_25_9_0.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.9/DittoSetup_3_25_9_0.exe)
+   - **独立主程序（直接覆盖）**：[Ditto.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.9/Ditto.exe)
    - 查看全部版本：[GitHub Releases](https://github.com/yefire8411/Dittosd/releases/latest)
 
 ---
@@ -67,10 +67,10 @@ A lightweight custom fork of [Ditto](https://github.com/sabrogden/Ditto) that ke
 3. **Resolution/DPI Window Size Fix & Remote Desktop Compatibility**
    - Refreshes the target monitor's real-time Per-Monitor DPI and rebuilds QuickTap fonts on resolution/DPI changes, clamping both the main window and QuickTap popup safely to the monitor work area.
    - Full remote desktop compatibility (RustDesk, mstsc, ToDesk, AnyDesk, etc.): includes hardware scan codes (`wScan`) with proper key timing to reliably clear residual `;` characters, and automatically falls back to cursor position when remote/self-drawn windows report bogus top-left carets.
-4. **Direct Release Downloads (Latest `v3.25.8`)**
-   - **Portable ZIP (Recommended, no install)**: [DittosdPortable_3_25_8_0.zip](https://github.com/yefire8411/Dittosd/releases/download/v3.25.8/DittosdPortable_3_25_8_0.zip)
-   - **64-bit Installer**: [DittoSetup_3_25_8_0.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.8/DittoSetup_3_25_8_0.exe)
-   - **Standalone Executable (Drop-in replacement)**: [Ditto.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.8/Ditto.exe)
+4. **Direct Release Downloads (Latest `v3.25.9`)**
+   - **Portable ZIP (Recommended, no install)**: [DittosdPortable_3_25_9_0.zip](https://github.com/yefire8411/Dittosd/releases/download/v3.25.9/DittosdPortable_3_25_9_0.zip)
+   - **64-bit Installer**: [DittoSetup_3_25_9_0.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.9/DittoSetup_3_25_9_0.exe)
+   - **Standalone Executable (Drop-in replacement)**: [Ditto.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.9/Ditto.exe)
    - All releases: [GitHub Releases](https://github.com/yefire8411/Dittosd/releases/latest)
 
 ---

@@ -158,7 +158,7 @@ static int CompareVersions(int a1, int a2, int a3, int b1, int b2, int b3)
 	return 0;
 }
 
-static bool WinHttpDownload(const std::wstring& url, std::string* outMemory, const CString* outFilePath)
+static bool WinHttpDownload(const std::wstring& url, std::string* outMemory, const CString* outFilePath, ULONGLONG expectedSize = 0)
 {
 	URL_COMPONENTS uc = {};
 	uc.dwStructSize = sizeof(uc);
@@ -178,7 +178,7 @@ static bool WinHttpDownload(const std::wstring& url, std::string* outMemory, con
 	if (!hSession)
 		return false;
 
-	::WinHttpSetTimeouts(hSession, 10000, 15000, 15000, 60000);
+	::WinHttpSetTimeouts(hSession, 15000, 20000, 30000, 180000);
 
 	HINTERNET hConnect = ::WinHttpConnect(hSession, host, uc.nPort, 0);
 	if (!hConnect)
@@ -200,18 +200,29 @@ static bool WinHttpDownload(const std::wstring& url, std::string* outMemory, con
 	DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
 	::WinHttpSetOption(hRequest, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
 
-	const wchar_t* headers = L"Accept: application/vnd.github+json\r\n";
+	const wchar_t* headers = (outFilePath != NULL)
+		? L"Accept: application/octet-stream\r\n"
+		: L"Accept: application/vnd.github+json\r\n";
 	BOOL ok = ::WinHttpSendRequest(hRequest, headers, (DWORD)-1L, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
 		::WinHttpReceiveResponse(hRequest, NULL);
 
 	DWORD statusCode = 0;
 	DWORD statusSize = sizeof(statusCode);
+	ULONGLONG contentLength = 0;
 	if (ok)
 	{
 		::WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
 			WINHTTP_HEADER_NAME_BY_INDEX, &statusCode, &statusSize, WINHTTP_NO_HEADER_INDEX);
 		if (statusCode < 200 || statusCode >= 300)
 			ok = FALSE;
+
+		wchar_t clBuf[64] = {};
+		DWORD clSize = sizeof(clBuf);
+		if (ok && ::WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_CONTENT_LENGTH,
+			WINHTTP_HEADER_NAME_BY_INDEX, clBuf, &clSize, WINHTTP_NO_HEADER_INDEX))
+		{
+			contentLength = _wcstoui64(clBuf, NULL, 10);
+		}
 	}
 
 	HANDLE hFile = INVALID_HANDLE_VALUE;
@@ -222,32 +233,64 @@ static bool WinHttpDownload(const std::wstring& url, std::string* outMemory, con
 			ok = FALSE;
 	}
 
+	ULONGLONG totalBytes = 0;
 	if (ok)
 	{
-		std::vector<char> chunk(32768);
-		DWORD avail = 0;
-		while (::WinHttpQueryDataAvailable(hRequest, &avail) && avail > 0)
+		std::vector<char> chunk(65536);
+		for (;;)
 		{
-			DWORD toRead = avail > chunk.size() ? (DWORD)chunk.size() : avail;
-			DWORD read = 0;
-			if (!::WinHttpReadData(hRequest, chunk.data(), toRead, &read) || read == 0)
+			DWORD avail = 0;
+			if (!::WinHttpQueryDataAvailable(hRequest, &avail))
+			{
+				ok = FALSE;
 				break;
-
-			if (outMemory != NULL)
-			{
-				outMemory->append(chunk.data(), read);
 			}
-			if (hFile != INVALID_HANDLE_VALUE)
+			if (avail == 0)
 			{
-				DWORD written = 0;
-				if (!::WriteFile(hFile, chunk.data(), read, &written, NULL) || written != read)
+				break; // Clean EOF
+			}
+
+			DWORD remaining = avail;
+			while (remaining > 0)
+			{
+				DWORD toRead = remaining > chunk.size() ? (DWORD)chunk.size() : remaining;
+				DWORD read = 0;
+				if (!::WinHttpReadData(hRequest, chunk.data(), toRead, &read))
 				{
 					ok = FALSE;
 					break;
 				}
+				if (read == 0)
+				{
+					ok = FALSE;
+					break;
+				}
+				remaining -= read;
+				totalBytes += read;
+
+				if (outMemory != NULL)
+				{
+					outMemory->append(chunk.data(), read);
+				}
+				if (hFile != INVALID_HANDLE_VALUE)
+				{
+					DWORD written = 0;
+					if (!::WriteFile(hFile, chunk.data(), read, &written, NULL) || written != read)
+					{
+						ok = FALSE;
+						break;
+					}
+				}
 			}
+			if (!ok)
+				break;
 		}
 	}
+
+	if (ok && contentLength > 0 && totalBytes != contentLength)
+		ok = FALSE;
+	if (ok && expectedSize > 0 && totalBytes != expectedSize)
+		ok = FALSE;
 
 	if (hFile != INVALID_HANDLE_VALUE)
 		::CloseHandle(hFile);
@@ -275,8 +318,25 @@ static std::string ExtractJsonStringValue(const std::string& json, const std::st
 	return json.substr(pos + 1, end - pos - 1);
 }
 
-static std::string FindDittoExeDownloadUrl(const std::string& json)
+static ULONGLONG ExtractJsonUint64Before(const std::string& json, const std::string& key, size_t anchorPos)
 {
+	std::string pattern = "\"" + key + "\"";
+	size_t searchStart = (anchorPos > 2048) ? (anchorPos - 2048) : 0;
+	size_t pos = json.rfind(pattern, anchorPos);
+	if (pos == std::string::npos || pos < searchStart)
+		return 0;
+	pos = json.find(':', pos + pattern.size());
+	if (pos == std::string::npos || pos >= anchorPos)
+		return 0;
+	++pos;
+	while (pos < anchorPos && (json[pos] == ' ' || json[pos] == '\t'))
+		++pos;
+	return _strtoui64(json.c_str() + pos, NULL, 10);
+}
+
+static std::string FindDittoExeDownloadUrl(const std::string& json, ULONGLONG& outExpectedSize)
+{
+	outExpectedSize = 0;
 	size_t pos = 0;
 	while ((pos = json.find("\"browser_download_url\"", pos)) != std::string::npos)
 	{
@@ -286,6 +346,7 @@ static std::string FindDittoExeDownloadUrl(const std::string& json)
 			std::string tail = url.substr(url.size() - 10);
 			if (_stricmp(tail.c_str(), "/Ditto.exe") == 0)
 			{
+				outExpectedSize = ExtractJsonUint64Before(json, "size", pos);
 				return url;
 			}
 		}
@@ -294,7 +355,7 @@ static std::string FindDittoExeDownloadUrl(const std::string& json)
 	return "";
 }
 
-static bool VerifyDownloadedExe(const CString& path)
+static bool VerifyDownloadedExe(const CString& path, ULONGLONG expectedSize)
 {
 	HANDLE hFile = ::CreateFile(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
 	if (hFile == INVALID_HANDLE_VALUE)
@@ -302,12 +363,39 @@ static bool VerifyDownloadedExe(const CString& path)
 
 	LARGE_INTEGER fileSize = {};
 	BOOL sizeOk = ::GetFileSizeEx(hFile, &fileSize);
-	BYTE hdr[2] = {};
-	DWORD read = 0;
-	BOOL readOk = ::ReadFile(hFile, hdr, 2, &read, NULL);
-	::CloseHandle(hFile);
+	if (!sizeOk || fileSize.QuadPart < 2 * 1024 * 1024)
+	{
+		::CloseHandle(hFile);
+		return false;
+	}
+	if (expectedSize > 0 && (ULONGLONG)fileSize.QuadPart != expectedSize)
+	{
+		::CloseHandle(hFile);
+		return false;
+	}
 
-	return sizeOk && readOk && read == 2 && hdr[0] == 'M' && hdr[1] == 'Z' && fileSize.QuadPart > 1024 * 1024;
+	IMAGE_DOS_HEADER dosHdr = {};
+	DWORD read = 0;
+	if (!::ReadFile(hFile, &dosHdr, sizeof(dosHdr), &read, NULL) || read != sizeof(dosHdr) ||
+		dosHdr.e_magic != IMAGE_DOS_SIGNATURE || dosHdr.e_lfanew <= 0 ||
+		(LONGLONG)dosHdr.e_lfanew + (LONGLONG)sizeof(DWORD) + (LONGLONG)sizeof(IMAGE_FILE_HEADER) > fileSize.QuadPart)
+	{
+		::CloseHandle(hFile);
+		return false;
+	}
+
+	LARGE_INTEGER pePos = {};
+	pePos.QuadPart = dosHdr.e_lfanew;
+	DWORD peSig = 0;
+	IMAGE_FILE_HEADER fileHdr = {};
+	bool peOk = ::SetFilePointerEx(hFile, pePos, NULL, FILE_BEGIN) &&
+		::ReadFile(hFile, &peSig, sizeof(peSig), &read, NULL) && read == sizeof(peSig) &&
+		peSig == IMAGE_NT_SIGNATURE &&
+		::ReadFile(hFile, &fileHdr, sizeof(fileHdr), &read, NULL) && read == sizeof(fileHdr) &&
+		fileHdr.Machine == IMAGE_FILE_MACHINE_AMD64;
+
+	::CloseHandle(hFile);
+	return peOk;
 }
 
 static bool CanWriteToDirectory(const CString& exePath)
@@ -347,19 +435,26 @@ static bool LaunchSelfUpdateScript(const CString& currentExe, const CString& dow
 		"  ping -n 1 -w 300 127.0.0.1 >nul\r\n"
 		")\r\n"
 		":do_copy\r\n"
+		"if not exist \"%s\" goto :launch\r\n"
 		"copy /Y \"%s\" \"%s\" >nul 2>&1\r\n"
 		"copy /Y \"%s\" \"%s\" >nul 2>&1\r\n"
 		"if errorlevel 1 (\r\n"
 		"  ping -n 2 127.0.0.1 >nul\r\n"
 		"  copy /Y \"%s\" \"%s\" >nul 2>&1\r\n"
 		")\r\n"
+		"if errorlevel 1 (\r\n"
+		"  if exist \"%s\" copy /Y \"%s\" \"%s\" >nul 2>&1\r\n"
+		")\r\n"
 		"del /F /Q \"%s\" >nul 2>&1\r\n"
+		":launch\r\n"
 		"start \"\" \"%s\"\r\n"
 		"del /F /Q \"%%~f0\" >nul 2>&1\r\n",
 		pid, pid,
+		(LPCSTR)newA,
 		(LPCSTR)curA, (LPCSTR)bakA,
 		(LPCSTR)newA, (LPCSTR)curA,
 		(LPCSTR)newA, (LPCSTR)curA,
+		(LPCSTR)bakA, (LPCSTR)bakA, (LPCSTR)curA,
 		(LPCSTR)newA,
 		(LPCSTR)curA);
 
@@ -409,7 +504,8 @@ UINT AFX_CDECL CQuickTapUpdater::UpdateWorkerThread(LPVOID pParam)
 	}
 
 	std::string tagName = ExtractJsonStringValue(json, "tag_name");
-	std::string exeUrl = FindDittoExeDownloadUrl(json);
+	ULONGLONG expectedSize = 0;
+	std::string exeUrl = FindDittoExeDownloadUrl(json, expectedSize);
 
 	int remMaj = 0, remMin = 0, remPat = 0;
 	if (!ParseVersionTriplet(tagName, remMaj, remMin, remPat) || exeUrl.empty())
@@ -450,12 +546,12 @@ UINT AFX_CDECL CQuickTapUpdater::UpdateWorkerThread(LPVOID pParam)
 	tempExe.Format(_T("%sDittosd_update_%s.exe"), tempDir, (LPCTSTR)remVerText);
 
 	std::wstring wExeUrl(exeUrl.begin(), exeUrl.end());
-	if (!WinHttpDownload(wExeUrl, NULL, &tempExe) || !VerifyDownloadedExe(tempExe))
+	if (!WinHttpDownload(wExeUrl, NULL, &tempExe, expectedSize) || !VerifyDownloadedExe(tempExe, expectedSize))
 	{
 		::DeleteFile(tempExe);
 		::InterlockedExchange(&s_updateCheckInProgress, 0);
 		::MessageBox(NULL,
-			_T("下载新版本失败或文件校验未通过，请稍后重试。"),
+			_T("下载新版本失败或文件不完整，已保留当前版本（请检查网络后重试）。"),
 			_T("Dittosd 自动更新"), MB_OK | MB_ICONERROR | MB_TOPMOST);
 		return 0;
 	}
