@@ -3,24 +3,534 @@
 #include "QuickTapUpdater.h"
 #include <winhttp.h>
 #include <shellapi.h>
-#include <commctrl.h>
 #include <string>
 #include <vector>
 
 #pragma comment(lib, "winhttp.lib")
 #pragma comment(lib, "version.lib")
 
+#define WM_ABOUT_UPDATE_STATUS (WM_APP + 230)
+
 static volatile LONG s_updateCheckInProgress = 0;
 
-struct AboutDialogState
+struct AboutUiPayload
 {
-	HWND mainHwnd;
-	HWND dlgHwnd;
-	bool closed;
-	AboutDialogState() : mainHwnd(NULL), dlgHwnd(NULL), closed(false) {}
+	CString statusText;
+	int progressPercent; // -1 = hide bar, -2 = indeterminate, 0..100 = bar
+	bool busy;
+	bool isError;
+	bool isSuccess;
 };
 
-static AboutDialogState* s_activeAbout = NULL;
+class CQuickTapAboutWnd : public CWnd
+{
+public:
+	CQuickTapAboutWnd()
+		: m_mainHwnd(NULL)
+		, m_dpi(96)
+		, m_hoverGithub(false)
+		, m_hoverCheck(false)
+		, m_hoverToggle(false)
+		, m_busy(false)
+		, m_progressPercent(-1)
+		, m_isError(false)
+		, m_isSuccess(false)
+		, m_hAppIcon(NULL)
+	{
+	}
+
+	virtual ~CQuickTapAboutWnd()
+	{
+		if (m_hAppIcon != NULL)
+		{
+			::DestroyIcon(m_hAppIcon);
+			m_hAppIcon = NULL;
+		}
+	}
+
+	bool CreateAndShow(HWND mainHwnd, const CString& verText);
+	void PostStatus(const CString& text, int progressPercent, bool busy, bool isError = false, bool isSuccess = false);
+
+protected:
+	afx_msg void OnPaint();
+	afx_msg BOOL OnEraseBkgnd(CDC* pDC);
+	afx_msg void OnMouseMove(UINT nFlags, CPoint point);
+	afx_msg void OnLButtonDown(UINT nFlags, CPoint point);
+	afx_msg void OnKeyDown(UINT nChar, UINT nRepCnt, UINT nFlags);
+	afx_msg LRESULT OnUpdateStatusMsg(WPARAM wParam, LPARAM lParam);
+	afx_msg void OnDestroy();
+	DECLARE_MESSAGE_MAP()
+
+private:
+	int S(int v) const { return ::MulDiv(v, m_dpi, 96); }
+	static void AddRoundedRectPath(Gdiplus::GraphicsPath& path, float x, float y, float w, float h, float r);
+	void EnsureFonts();
+
+	HWND m_mainHwnd;
+	int m_dpi;
+	CString m_verText;
+	CString m_statusText;
+	CRect m_rcGithubBtn;
+	CRect m_rcCheckBtn;
+	CRect m_rcToggle;
+	bool m_hoverGithub;
+	bool m_hoverCheck;
+	bool m_hoverToggle;
+	bool m_busy;
+	int m_progressPercent;
+	bool m_isError;
+	bool m_isSuccess;
+	HICON m_hAppIcon;
+	CFont m_fontTitle;
+	CFont m_fontSub;
+	CFont m_fontBody;
+	CFont m_fontSmall;
+	CFont m_fontBtn;
+};
+
+static CQuickTapAboutWnd* s_pAboutWnd = NULL;
+
+BEGIN_MESSAGE_MAP(CQuickTapAboutWnd, CWnd)
+	ON_WM_PAINT()
+	ON_WM_ERASEBKGND()
+	ON_WM_MOUSEMOVE()
+	ON_WM_LBUTTONDOWN()
+	ON_WM_KEYDOWN()
+	ON_MESSAGE(WM_ABOUT_UPDATE_STATUS, OnUpdateStatusMsg)
+	ON_WM_DESTROY()
+END_MESSAGE_MAP()
+
+static const TCHAR* ABOUT_WND_CLASS = _T("DittosdModernAboutWnd");
+
+static int QueryPointDpi(CPoint pt)
+{
+	HMONITOR hMon = ::MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+	if (hMon != NULL)
+	{
+		HMODULE hShcore = ::GetModuleHandle(_T("Shcore.dll"));
+		if (hShcore == NULL) hShcore = ::LoadLibrary(_T("Shcore.dll"));
+		if (hShcore != NULL)
+		{
+			typedef HRESULT(WINAPI* GetDpiForMonitorFn)(HMONITOR, int, UINT*, UINT*);
+			GetDpiForMonitorFn fn = (GetDpiForMonitorFn)::GetProcAddress(hShcore, "GetDpiForMonitor");
+			if (fn != NULL)
+			{
+				UINT x = 0, y = 0;
+				if (SUCCEEDED(fn(hMon, 0, &x, &y)) && x >= 72 && x <= 480)
+					return (int)x;
+			}
+		}
+	}
+	HDC hdc = ::GetDC(NULL);
+	int dpi = hdc ? ::GetDeviceCaps(hdc, LOGPIXELSX) : 96;
+	if (hdc) ::ReleaseDC(NULL, hdc);
+	return (dpi >= 72 && dpi <= 480) ? dpi : 96;
+}
+
+void CQuickTapAboutWnd::AddRoundedRectPath(Gdiplus::GraphicsPath& path, float x, float y, float w, float h, float r)
+{
+	float d = r * 2.0f;
+	if (d > w) d = w;
+	if (d > h) d = h;
+	path.AddArc(x, y, d, d, 180.0f, 90.0f);
+	path.AddArc(x + w - d, y, d, d, 270.0f, 90.0f);
+	path.AddArc(x + w - d, y + h - d, d, d, 0.0f, 90.0f);
+	path.AddArc(x, y + h - d, d, d, 90.0f, 90.0f);
+	path.CloseFigure();
+}
+
+void CQuickTapAboutWnd::EnsureFonts()
+{
+	if (m_fontTitle.GetSafeHandle() != NULL)
+		return;
+
+	LOGFONT lf = {};
+	lf.lfCharSet = DEFAULT_CHARSET;
+	_tcscpy_s(lf.lfFaceName, _T("Microsoft YaHei UI"));
+
+	lf.lfHeight = -S(18);
+	lf.lfWeight = FW_SEMIBOLD;
+	m_fontTitle.CreateFontIndirect(&lf);
+
+	lf.lfHeight = -S(13);
+	lf.lfWeight = FW_NORMAL;
+	m_fontSub.CreateFontIndirect(&lf);
+
+	lf.lfHeight = -S(12);
+	lf.lfWeight = FW_NORMAL;
+	m_fontBody.CreateFontIndirect(&lf);
+
+	lf.lfHeight = -S(11);
+	lf.lfWeight = FW_NORMAL;
+	m_fontSmall.CreateFontIndirect(&lf);
+
+	lf.lfHeight = -S(12);
+	lf.lfWeight = FW_MEDIUM;
+	m_fontBtn.CreateFontIndirect(&lf);
+}
+
+bool CQuickTapAboutWnd::CreateAndShow(HWND mainHwnd, const CString& verText)
+{
+	m_mainHwnd = mainHwnd;
+	m_verText = verText;
+	m_statusText.Format(_T("点击「检查更新」检测 GitHub 最新版本"));
+
+	WNDCLASS wc = {};
+	if (!::GetClassInfo(AfxGetInstanceHandle(), ABOUT_WND_CLASS, &wc))
+	{
+		wc.style = CS_HREDRAW | CS_VREDRAW;
+		wc.lpfnWndProc = ::DefWindowProc;
+		wc.hInstance = AfxGetInstanceHandle();
+		wc.hCursor = ::LoadCursor(NULL, IDC_ARROW);
+		wc.hIcon = ::LoadIcon(AfxGetInstanceHandle(), MAKEINTRESOURCE(IDR_MAINFRAME));
+		wc.hbrBackground = NULL;
+		wc.lpszClassName = ABOUT_WND_CLASS;
+		if (!::RegisterClass(&wc))
+			return false;
+	}
+
+	CPoint ptCursor;
+	::GetCursorPos(&ptCursor);
+	m_dpi = QueryPointDpi(ptCursor);
+	EnsureFonts();
+
+	m_hAppIcon = (HICON)::LoadImage(AfxGetInstanceHandle(), MAKEINTRESOURCE(IDR_MAINFRAME),
+		IMAGE_ICON, S(44), S(44), LR_DEFAULTCOLOR);
+
+	HMONITOR hMon = ::MonitorFromPoint(ptCursor, MONITOR_DEFAULTTONEAREST);
+	MONITORINFO mi = {};
+	mi.cbSize = sizeof(mi);
+	CRect rcWork(0, 0, ::GetSystemMetrics(SM_CXSCREEN), ::GetSystemMetrics(SM_CYSCREEN));
+	if (hMon != NULL && ::GetMonitorInfo(hMon, &mi))
+	{
+		rcWork = mi.rcWork;
+	}
+
+	CRect rcClient(0, 0, S(416), S(452));
+	DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
+	::AdjustWindowRectEx(&rcClient, style, FALSE, 0);
+
+	int winW = rcClient.Width();
+	int winH = rcClient.Height();
+	int x = rcWork.left + (rcWork.Width() - winW) / 2;
+	int y = rcWork.top + (rcWork.Height() - winH) / 2;
+
+	BOOL ok = CreateEx(0, ABOUT_WND_CLASS, _T("关于 Dittosd"), style, x, y, winW, winH, NULL, NULL);
+	if (!ok)
+		return false;
+
+	SetWindowPos(&wndTop, x, y, winW, winH, SWP_SHOWWINDOW);
+	SetForegroundWindow();
+	return true;
+}
+
+void CQuickTapAboutWnd::PostStatus(const CString& text, int progressPercent, bool busy, bool isError, bool isSuccess)
+{
+	if (!::IsWindow(m_hWnd))
+		return;
+	AboutUiPayload* p = new AboutUiPayload();
+	p->statusText = text;
+	p->progressPercent = progressPercent;
+	p->busy = busy;
+	p->isError = isError;
+	p->isSuccess = isSuccess;
+	if (!::PostMessage(m_hWnd, WM_ABOUT_UPDATE_STATUS, 0, (LPARAM)p))
+	{
+		delete p;
+	}
+}
+
+LRESULT CQuickTapAboutWnd::OnUpdateStatusMsg(WPARAM /*wParam*/, LPARAM lParam)
+{
+	AboutUiPayload* p = reinterpret_cast<AboutUiPayload*>(lParam);
+	if (p != NULL)
+	{
+		m_statusText = p->statusText;
+		m_progressPercent = p->progressPercent;
+		m_busy = p->busy;
+		m_isError = p->isError;
+		m_isSuccess = p->isSuccess;
+		delete p;
+		Invalidate(FALSE);
+	}
+	return 0;
+}
+
+BOOL CQuickTapAboutWnd::OnEraseBkgnd(CDC* /*pDC*/)
+{
+	return TRUE;
+}
+
+void CQuickTapAboutWnd::OnMouseMove(UINT /*nFlags*/, CPoint point)
+{
+	bool hGit = m_rcGithubBtn.PtInRect(point) != FALSE;
+	bool hChk = (!m_busy && m_rcCheckBtn.PtInRect(point) != FALSE);
+	bool hTog = m_rcToggle.PtInRect(point) != FALSE;
+
+	if (hGit || hChk || hTog)
+	{
+		::SetCursor(::LoadCursor(NULL, IDC_HAND));
+	}
+	if (hGit != m_hoverGithub || hChk != m_hoverCheck || hTog != m_hoverToggle)
+	{
+		m_hoverGithub = hGit;
+		m_hoverCheck = hChk;
+		m_hoverToggle = hTog;
+		Invalidate(FALSE);
+	}
+}
+
+void CQuickTapAboutWnd::OnLButtonDown(UINT /*nFlags*/, CPoint point)
+{
+	if (m_rcGithubBtn.PtInRect(point))
+	{
+		::ShellExecute(NULL, _T("open"), _T("https://github.com/yefire8411/Dittosd"), NULL, NULL, SW_SHOWNORMAL);
+		return;
+	}
+	if (!m_busy && m_rcCheckBtn.PtInRect(point))
+	{
+		CQuickTapUpdater::CheckForUpdatesAsync(m_mainHwnd);
+		return;
+	}
+	if (m_rcToggle.PtInRect(point))
+	{
+		BOOL next = !CGetSetOptions::GetQuickTapAutoCheckUpdate();
+		CGetSetOptions::SetQuickTapAutoCheckUpdate(next);
+		Invalidate(FALSE);
+		return;
+	}
+}
+
+void CQuickTapAboutWnd::OnKeyDown(UINT nChar, UINT /*nRepCnt*/, UINT /*nFlags*/)
+{
+	if (nChar == VK_ESCAPE)
+	{
+		DestroyWindow();
+	}
+}
+
+void CQuickTapAboutWnd::OnDestroy()
+{
+	if (s_pAboutWnd == this)
+	{
+		s_pAboutWnd = NULL;
+	}
+	CWnd::OnDestroy();
+	delete this;
+}
+
+void CQuickTapAboutWnd::OnPaint()
+{
+	CPaintDC dc(this);
+	CRect rc;
+	GetClientRect(&rc);
+
+	CDC memDC;
+	memDC.CreateCompatibleDC(&dc);
+	CBitmap bmp;
+	bmp.CreateCompatibleBitmap(&dc, rc.Width(), rc.Height());
+	CBitmap* pOldBmp = memDC.SelectObject(&bmp);
+
+	// Soft Mica-like canvas background
+	memDC.FillSolidRect(&rc, RGB(246, 247, 250));
+
+	Gdiplus::Graphics g(memDC.GetSafeHdc());
+	g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+
+	const int margin = S(18);
+	const int cardW = rc.Width() - margin * 2;
+	const float radius = (float)S(10);
+
+	auto drawCard = [&](int y, int h) {
+		Gdiplus::GraphicsPath path;
+		AddRoundedRectPath(path, (float)margin, (float)y, (float)cardW, (float)h, radius);
+		Gdiplus::SolidBrush fill(Gdiplus::Color(255, 255, 255, 255));
+		Gdiplus::Pen border(Gdiplus::Color(255, 228, 232, 239), 1.0f);
+		g.FillPath(&fill, &path);
+		g.DrawPath(&border, &path);
+	};
+
+	auto drawButton = [&](const CRect& r, const CString& label, bool hovered, bool disabled) {
+		Gdiplus::GraphicsPath path;
+		AddRoundedRectPath(path, (float)r.left, (float)r.top, (float)r.Width(), (float)r.Height(), (float)S(7));
+		Gdiplus::Color bg = disabled ? Gdiplus::Color(255, 245, 246, 248)
+			: (hovered ? Gdiplus::Color(255, 239, 245, 255) : Gdiplus::Color(255, 255, 255, 255));
+		Gdiplus::Color bd = disabled ? Gdiplus::Color(255, 230, 232, 236)
+			: (hovered ? Gdiplus::Color(255, 160, 195, 245) : Gdiplus::Color(255, 216, 220, 228));
+		Gdiplus::SolidBrush fill(bg);
+		Gdiplus::Pen pen(bd, 1.0f);
+		g.FillPath(&fill, &path);
+		g.DrawPath(&pen, &path);
+
+		memDC.SetBkMode(TRANSPARENT);
+		CFont* oldF = memDC.SelectObject(&m_fontBtn);
+		memDC.SetTextColor(disabled ? RGB(160, 166, 176) : (hovered ? RGB(20, 90, 200) : RGB(45, 52, 64)));
+		CRect rcTxt = r;
+		memDC.DrawText(label, &rcTxt, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+		memDC.SelectObject(oldF);
+	};
+
+	memDC.SetBkMode(TRANSPARENT);
+
+	// --- Card 1: Hero App Info ---
+	int card1Y = S(16);
+	int card1H = S(176);
+	drawCard(card1Y, card1H);
+
+	int iconSize = S(44);
+	int iconX = (rc.Width() - iconSize) / 2;
+	int iconY = card1Y + S(16);
+	if (m_hAppIcon != NULL)
+	{
+		::DrawIconEx(memDC.GetSafeHdc(), iconX, iconY, m_hAppIcon, iconSize, iconSize, 0, NULL, DI_NORMAL);
+	}
+
+	CFont* pOldFont = memDC.SelectObject(&m_fontTitle);
+	memDC.SetTextColor(RGB(24, 30, 42));
+	CString titleStr;
+	titleStr.Format(_T("Dittosd %s"), (LPCTSTR)m_verText);
+	CRect rcTitle(margin + S(12), iconY + iconSize + S(8), margin + cardW - S(12), iconY + iconSize + S(32));
+	memDC.DrawText(titleStr, &rcTitle, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+	memDC.SelectObject(&m_fontSub);
+	memDC.SetTextColor(RGB(82, 92, 108));
+	CRect rcSub(margin + S(12), rcTitle.bottom + S(2), margin + cardW - S(12), rcTitle.bottom + S(22));
+	memDC.DrawText(_T("轻量、高效的 Ditto 快贴增强定制版"), &rcSub, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+	memDC.SelectObject(&m_fontSmall);
+	memDC.SetTextColor(RGB(130, 138, 152));
+	CRect rcAuthor(margin + S(12), rcSub.bottom + S(2), margin + cardW - S(12), rcSub.bottom + S(20));
+	memDC.DrawText(_T("作者：yefire8411 · 基于 Ditto 开源项目定制"), &rcAuthor, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+
+	int gitBtnW = S(156);
+	int gitBtnH = S(30);
+	m_rcGithubBtn = CRect((rc.Width() - gitBtnW) / 2, rcAuthor.bottom + S(10),
+		(rc.Width() + gitBtnW) / 2, rcAuthor.bottom + S(10) + gitBtnH);
+	drawButton(m_rcGithubBtn, _T("在 GitHub 查看项目"), m_hoverGithub, false);
+
+	// --- Card 2: Feature Highlights ---
+	int card2Y = card1Y + card1H + S(12);
+	int card2H = S(84);
+	drawCard(card2Y, card2H);
+
+	memDC.SelectObject(&m_fontSmall);
+	memDC.SetTextColor(RGB(72, 82, 98));
+	CRect rcFeat(margin + S(16), card2Y + S(11), margin + cardW - S(16), card2Y + card2H - S(10));
+	CString feats =
+		_T("• 快贴模式：双击 ; / CapsLock / , / ` / v 光标旁弹出，5~9 行可调，Tab 搜全部\r\n")
+		_T("• 兼容优化：Per-Monitor DPI 防变大，RustDesk 等远程桌面退格与定位适配\r\n")
+		_T("• 系统增强：托盘一键管理员重启、免 UAC 管理员开机自启");
+	memDC.DrawText(feats, &rcFeat, DT_LEFT | DT_TOP | DT_WORDBREAK);
+
+	// --- Section label: 更新 ---
+	int secY = card2Y + card2H + S(10);
+	memDC.SelectObject(&m_fontSmall);
+	memDC.SetTextColor(RGB(115, 124, 140));
+	CRect rcSec(margin + S(4), secY, margin + cardW, secY + S(18));
+	memDC.DrawText(_T("更新"), &rcSec, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+	// --- Card 3: Update Card ---
+	int card3Y = rcSec.bottom + S(4);
+	int card3H = rc.Height() - card3Y - S(16);
+	drawCard(card3Y, card3H);
+
+	int innerL = margin + S(16);
+	int innerR = margin + cardW - S(16);
+
+	// Row 1: Current version + Check Update button
+	int row1Y = card3Y + S(10);
+	int row1H = S(32);
+	memDC.SelectObject(&m_fontBody);
+	memDC.SetTextColor(RGB(36, 42, 54));
+	CString verLine;
+	verLine.Format(_T("当前版本：%s"), (LPCTSTR)m_verText);
+	CRect rcVer(innerL, row1Y, innerR - S(100), row1Y + row1H);
+	memDC.DrawText(verLine, &rcVer, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+	int chkW = S(88);
+	int chkH = S(28);
+	m_rcCheckBtn = CRect(innerR - chkW, row1Y + (row1H - chkH) / 2, innerR, row1Y + (row1H + chkH) / 2);
+	drawButton(m_rcCheckBtn, m_busy ? _T("检查中...") : _T("检查更新"), m_hoverCheck, m_busy);
+
+	// Divider 1
+	int div1Y = row1Y + row1H + S(6);
+	memDC.FillSolidRect(innerL, div1Y, innerR - innerL, 1, RGB(238, 241, 246));
+
+	// Row 2: Auto-check toggle switch
+	int row2Y = div1Y + S(6);
+	int row2H = S(30);
+	memDC.SelectObject(&m_fontBody);
+	memDC.SetTextColor(RGB(36, 42, 54));
+	CRect rcAutoLbl(innerL, row2Y, innerR - S(56), row2Y + row2H);
+	memDC.DrawText(_T("启动时自动检查更新"), &rcAutoLbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+	int togW = S(38);
+	int togH = S(20);
+	m_rcToggle = CRect(innerR - togW, row2Y + (row2H - togH) / 2, innerR, row2Y + (row2H + togH) / 2);
+	BOOL autoCheck = CGetSetOptions::GetQuickTapAutoCheckUpdate();
+	{
+		Gdiplus::GraphicsPath tPath;
+		AddRoundedRectPath(tPath, (float)m_rcToggle.left, (float)m_rcToggle.top,
+			(float)togW, (float)togH, (float)togH / 2.0f);
+		Gdiplus::Color trackColor = autoCheck
+			? (m_hoverToggle ? Gdiplus::Color(255, 16, 152, 86) : Gdiplus::Color(255, 22, 168, 98))
+			: (m_hoverToggle ? Gdiplus::Color(255, 185, 192, 204) : Gdiplus::Color(255, 204, 210, 220));
+		Gdiplus::SolidBrush trackBrush(trackColor);
+		g.FillPath(&trackBrush, &tPath);
+
+		float knobPad = (float)S(2);
+		float knobD = (float)togH - knobPad * 2.0f;
+		float knobX = autoCheck ? ((float)m_rcToggle.right - knobPad - knobD) : ((float)m_rcToggle.left + knobPad);
+		float knobY = (float)m_rcToggle.top + knobPad;
+		Gdiplus::SolidBrush knobBrush(Gdiplus::Color(255, 255, 255, 255));
+		g.FillEllipse(&knobBrush, knobX, knobY, knobD, knobD);
+	}
+
+	// Divider 2
+	int div2Y = row2Y + row2H + S(6);
+	memDC.FillSolidRect(innerL, div2Y, innerR - innerL, 1, RGB(238, 241, 246));
+
+	// Row 3: Status text + thin modern progress bar (only when active)
+	int row3Y = div2Y + S(7);
+	memDC.SelectObject(&m_fontSmall);
+	if (m_isError)
+		memDC.SetTextColor(RGB(200, 56, 56));
+	else if (m_isSuccess)
+		memDC.SetTextColor(RGB(22, 138, 78));
+	else
+		memDC.SetTextColor(RGB(110, 120, 136));
+
+	CRect rcStatus(innerL, row3Y, innerR, row3Y + S(18));
+	memDC.DrawText(m_statusText, &rcStatus, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+
+	if (m_progressPercent >= 0 || m_progressPercent == -2)
+	{
+		int barY = rcStatus.bottom + S(5);
+		int barH = S(4);
+		int barW = innerR - innerL;
+		Gdiplus::GraphicsPath bgPath;
+		AddRoundedRectPath(bgPath, (float)innerL, (float)barY, (float)barW, (float)barH, (float)barH / 2.0f);
+		Gdiplus::SolidBrush bgBrush(Gdiplus::Color(255, 232, 237, 245));
+		g.FillPath(&bgBrush, &bgPath);
+
+		int fillW = (m_progressPercent == -2) ? (barW / 3) : (barW * min(100, m_progressPercent) / 100);
+		if (fillW > barH)
+		{
+			Gdiplus::GraphicsPath fgPath;
+			AddRoundedRectPath(fgPath, (float)innerL, (float)barY, (float)fillW, (float)barH, (float)barH / 2.0f);
+			Gdiplus::SolidBrush fgBrush(Gdiplus::Color(255, 36, 122, 240));
+			g.FillPath(&fgBrush, &fgPath);
+		}
+	}
+
+	memDC.SelectObject(pOldFont);
+	dc.BitBlt(0, 0, rc.Width(), rc.Height(), &memDC, 0, 0, SRCCOPY);
+	memDC.SelectObject(pOldBmp);
+}
+
+// ---------------------------------------------------------------------------
+// Admin & Auto-Start Helpers
+// ---------------------------------------------------------------------------
 
 bool CQuickTapUpdater::IsRunningAsAdmin()
 {
@@ -121,6 +631,10 @@ bool CQuickTapUpdater::SetAdminAutoStart(bool enable)
 	return false;
 }
 
+// ---------------------------------------------------------------------------
+// Version & Update Logic
+// ---------------------------------------------------------------------------
+
 static bool ParseVersionTriplet(const std::string& s, int& maj, int& minv, int& pat)
 {
 	maj = minv = pat = 0;
@@ -168,34 +682,15 @@ static int CompareVersions(int a1, int a2, int a3, int b1, int b2, int b3)
 	return 0;
 }
 
-static void SetDialogFooter(AboutDialogState* st, const CString& text)
+static void PushAboutStatus(const CString& text, int progressPercent, bool busy, bool isError = false, bool isSuccess = false)
 {
-	if (st != NULL && !st->closed && st->dlgHwnd != NULL && ::IsWindow(st->dlgHwnd))
+	CQuickTapAboutWnd* pWnd = s_pAboutWnd;
+	if (pWnd != NULL && ::IsWindow(pWnd->GetSafeHwnd()))
 	{
-		::SendMessage(st->dlgHwnd, TDM_SET_ELEMENT_TEXT, TDE_FOOTER, (LPARAM)(LPCTSTR)text);
+		pWnd->PostStatus(text, progressPercent, busy, isError, isSuccess);
 	}
 }
 
-static void SetDialogProgress(AboutDialogState* st, bool marquee, int percent)
-{
-	if (st == NULL || st->closed || st->dlgHwnd == NULL || !::IsWindow(st->dlgHwnd))
-		return;
-
-	if (marquee)
-	{
-		::SendMessage(st->dlgHwnd, TDM_SET_MARQUEE_PROGRESS_BAR, TRUE, 0);
-		::SendMessage(st->dlgHwnd, TDM_SET_PROGRESS_BAR_MARQUEE, TRUE, 30);
-	}
-	else
-	{
-		::SendMessage(st->dlgHwnd, TDM_SET_PROGRESS_BAR_MARQUEE, FALSE, 0);
-		::SendMessage(st->dlgHwnd, TDM_SET_MARQUEE_PROGRESS_BAR, FALSE, 0);
-		::SendMessage(st->dlgHwnd, TDM_SET_PROGRESS_BAR_RANGE, 0, MAKELPARAM(0, 100));
-		::SendMessage(st->dlgHwnd, TDM_SET_PROGRESS_BAR_POS, (WPARAM)percent, 0);
-	}
-}
-
-// Fetch latest release tag via github.com/releases/latest 302 Location (no API rate limit!)
 static bool FetchLatestTagViaRedirect(std::string& outTag, CString& outErr)
 {
 	HINTERNET hSession = ::WinHttpOpen(L"Dittosd-Updater/1.0",
@@ -264,7 +759,7 @@ static bool FetchLatestTagViaRedirect(std::string& outTag, CString& outErr)
 		}
 		else
 		{
-			outErr.Format(_T("GitHub 返回异常状态码 HTTP %lu"), statusCode);
+			outErr.Format(_T("GitHub 返回异常 HTTP %lu"), statusCode);
 		}
 	}
 	else
@@ -279,7 +774,7 @@ static bool FetchLatestTagViaRedirect(std::string& outTag, CString& outErr)
 }
 
 static bool WinHttpDownloadFile(const std::wstring& url, const CString& outFilePath,
-	AboutDialogState* st, const CString& verText, CString& outErr)
+	bool reportUi, const CString& verText, CString& outErr)
 {
 	URL_COMPONENTS uc = {};
 	uc.dwStructSize = sizeof(uc);
@@ -301,7 +796,7 @@ static bool WinHttpDownloadFile(const std::wstring& url, const CString& outFileP
 		WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
 	if (!hSession)
 	{
-		outErr.Format(_T("初始化下载会话失败 (错误码 %lu)"), ::GetLastError());
+		outErr.Format(_T("初始化下载失败 (错误码 %lu)"), ::GetLastError());
 		return false;
 	}
 
@@ -377,13 +872,6 @@ static bool WinHttpDownloadFile(const std::wstring& url, const CString& outFileP
 		std::vector<char> chunk(65536);
 		for (;;)
 		{
-			if (st != NULL && st->closed)
-			{
-				outErr = _T("已取消下载");
-				ok = FALSE;
-				break;
-			}
-
 			DWORD avail = 0;
 			if (!::WinHttpQueryDataAvailable(hRequest, &avail))
 			{
@@ -392,9 +880,7 @@ static bool WinHttpDownloadFile(const std::wstring& url, const CString& outFileP
 				break;
 			}
 			if (avail == 0)
-			{
-				break; // Clean EOF
-			}
+				break;
 
 			DWORD remaining = avail;
 			while (remaining > 0)
@@ -418,28 +904,30 @@ static bool WinHttpDownloadFile(const std::wstring& url, const CString& outFileP
 					break;
 				}
 
-				DWORD now = ::GetTickCount();
-				if (now - lastUiTick >= 120)
+				if (reportUi)
 				{
-					lastUiTick = now;
-					if (contentLength > 0)
+					DWORD now = ::GetTickCount();
+					if (now - lastUiTick >= 100)
 					{
-						int pct = (int)((totalBytes * 100) / contentLength);
-						if (pct > 100) pct = 100;
-						SetDialogProgress(st, false, pct);
-						CString status;
-						status.Format(_T("正在下载 %s... %d%% (%.2f / %.2f MB)"),
-							(LPCTSTR)verText, pct,
-							(double)totalBytes / (1024.0 * 1024.0),
-							(double)contentLength / (1024.0 * 1024.0));
-						SetDialogFooter(st, status);
-					}
-					else
-					{
-						CString status;
-						status.Format(_T("正在下载 %s... %.2f MB"),
-							(LPCTSTR)verText, (double)totalBytes / (1024.0 * 1024.0));
-						SetDialogFooter(st, status);
+						lastUiTick = now;
+						if (contentLength > 0)
+						{
+							int pct = (int)((totalBytes * 100) / contentLength);
+							if (pct > 100) pct = 100;
+							CString status;
+							status.Format(_T("正在下载 %s... %d%% (%.2f / %.2f MB)"),
+								(LPCTSTR)verText, pct,
+								(double)totalBytes / (1024.0 * 1024.0),
+								(double)contentLength / (1024.0 * 1024.0));
+							PushAboutStatus(status, pct, true);
+						}
+						else
+						{
+							CString status;
+							status.Format(_T("正在下载 %s... %.2f MB"),
+								(LPCTSTR)verText, (double)totalBytes / (1024.0 * 1024.0));
+							PushAboutStatus(status, -2, true);
+						}
 					}
 				}
 			}
@@ -585,10 +1073,7 @@ void CQuickTapUpdater::CheckForUpdatesAsync(HWND mainHwnd)
 {
 	if (::InterlockedCompareExchange(&s_updateCheckInProgress, 1, 0) != 0)
 	{
-		if (s_activeAbout != NULL)
-		{
-			SetDialogFooter(s_activeAbout, _T("正在检查或下载更新中，请稍候..."));
-		}
+		PushAboutStatus(_T("正在检查或下载更新中，请稍候..."), -2, true);
 		return;
 	}
 
@@ -601,6 +1086,109 @@ void CQuickTapUpdater::CheckForUpdatesSilentAsync(HWND mainHwnd)
 		return;
 
 	AfxBeginThread(SilentUpdateWorkerThread, (LPVOID)mainHwnd);
+}
+
+UINT AFX_CDECL CQuickTapUpdater::UpdateWorkerThread(LPVOID pParam)
+{
+	HWND mainHwnd = (HWND)pParam;
+
+	PushAboutStatus(_T("正在检查更新..."), -2, true);
+
+	std::string tagName;
+	CString errMsg;
+	if (!FetchLatestTagViaRedirect(tagName, errMsg))
+	{
+		CString failText;
+		failText.Format(_T("检查失败：%s"), (LPCTSTR)errMsg);
+		PushAboutStatus(failText, -1, false, true, false);
+		::InterlockedExchange(&s_updateCheckInProgress, 0);
+		return 0;
+	}
+
+	int remMaj = 0, remMin = 0, remPat = 0;
+	if (!ParseVersionTriplet(tagName, remMaj, remMin, remPat))
+	{
+		PushAboutStatus(_T("检查失败：无法解析远程版本号"), -1, false, true, false);
+		::InterlockedExchange(&s_updateCheckInProgress, 0);
+		return 0;
+	}
+
+	int curMaj = 0, curMin = 0, curPat = 0;
+	CString curVerText = _T("未知");
+	GetCurrentExeVersion(curMaj, curMin, curPat, curVerText);
+
+	CString remVerText(tagName.c_str());
+	if (CompareVersions(curMaj, curMin, curPat, remMaj, remMin, remPat) >= 0)
+	{
+		CString okText;
+		okText.Format(_T("✓ 当前已是最新版本（%s）"), (LPCTSTR)curVerText);
+		PushAboutStatus(okText, -1, false, false, true);
+		::InterlockedExchange(&s_updateCheckInProgress, 0);
+		return 0;
+	}
+
+	CString foundText;
+	foundText.Format(_T("发现新版本 %s（当前 %s）"), (LPCTSTR)remVerText, (LPCTSTR)curVerText);
+	PushAboutStatus(foundText, -1, true, false, true);
+
+	CString prompt;
+	prompt.Format(_T("发现新版本 %s（当前版本 %s）。\n\n是否立即下载并自动更新重启？"),
+		(LPCTSTR)remVerText, (LPCTSTR)curVerText);
+	HWND parentHwnd = (s_pAboutWnd != NULL && ::IsWindow(s_pAboutWnd->GetSafeHwnd())) ? s_pAboutWnd->GetSafeHwnd() : NULL;
+	if (::MessageBox(parentHwnd, prompt, _T("Dittosd 发现新版本"), MB_YESNO | MB_ICONQUESTION | MB_TOPMOST) != IDYES)
+	{
+		CString skipText;
+		skipText.Format(_T("有可用新版本 %s（当前 %s）"), (LPCTSTR)remVerText, (LPCTSTR)curVerText);
+		PushAboutStatus(skipText, -1, false, false, true);
+		::InterlockedExchange(&s_updateCheckInProgress, 0);
+		return 0;
+	}
+
+	CString dlStart;
+	dlStart.Format(_T("正在下载 %s... 0%%"), (LPCTSTR)remVerText);
+	PushAboutStatus(dlStart, 0, true);
+
+	TCHAR tempDir[MAX_PATH] = {};
+	::GetTempPath(MAX_PATH, tempDir);
+	CString tempExe;
+	tempExe.Format(_T("%sDittosd_update_%s.exe"), tempDir, (LPCTSTR)remVerText);
+
+	std::string urlA = "https://github.com/yefire8411/Dittosd/releases/download/" + tagName + "/Ditto.exe";
+	std::wstring wExeUrl(urlA.begin(), urlA.end());
+
+	CString dlErr;
+	if (!WinHttpDownloadFile(wExeUrl, tempExe, true, remVerText, dlErr) || !VerifyDownloadedExe(tempExe))
+	{
+		::DeleteFile(tempExe);
+		PushAboutStatus(dlErr.IsEmpty() ? _T("下载文件校验未通过，已保留当前版本") : dlErr, -1, false, true, false);
+		::InterlockedExchange(&s_updateCheckInProgress, 0);
+		return 0;
+	}
+
+	PushAboutStatus(_T("校验通过，正在自动替换并重启..."), 100, true, false, true);
+
+	TCHAR currentExe[MAX_PATH] = {};
+	::GetModuleFileName(NULL, currentExe, MAX_PATH);
+	bool needElevation = !CanWriteToDirectory(currentExe);
+
+	if (!LaunchSelfUpdateScript(currentExe, tempExe, needElevation))
+	{
+		::DeleteFile(tempExe);
+		PushAboutStatus(_T("启动更新脚本失败（可能是取消了权限授权）"), -1, false, true, false);
+		::InterlockedExchange(&s_updateCheckInProgress, 0);
+		return 0;
+	}
+
+	::InterlockedExchange(&s_updateCheckInProgress, 0);
+	if (s_pAboutWnd != NULL && ::IsWindow(s_pAboutWnd->GetSafeHwnd()))
+	{
+		::PostMessage(s_pAboutWnd->GetSafeHwnd(), WM_CLOSE, 0, 0);
+	}
+	if (mainHwnd != NULL && ::IsWindow(mainHwnd))
+	{
+		::PostMessage(mainHwnd, WM_CLOSE, 0, 0);
+	}
+	return 0;
 }
 
 UINT AFX_CDECL CQuickTapUpdater::SilentUpdateWorkerThread(LPVOID pParam)
@@ -658,7 +1246,7 @@ UINT AFX_CDECL CQuickTapUpdater::SilentUpdateWorkerThread(LPVOID pParam)
 	std::wstring wExeUrl(urlA.begin(), urlA.end());
 
 	CString dlErr;
-	if (!WinHttpDownloadFile(wExeUrl, tempExe, NULL, remVerText, dlErr) || !VerifyDownloadedExe(tempExe))
+	if (!WinHttpDownloadFile(wExeUrl, tempExe, false, remVerText, dlErr) || !VerifyDownloadedExe(tempExe))
 	{
 		::DeleteFile(tempExe);
 		::InterlockedExchange(&s_updateCheckInProgress, 0);
@@ -689,274 +1277,26 @@ UINT AFX_CDECL CQuickTapUpdater::SilentUpdateWorkerThread(LPVOID pParam)
 	return 0;
 }
 
-UINT AFX_CDECL CQuickTapUpdater::UpdateWorkerThread(LPVOID pParam)
-{
-	HWND mainHwnd = (HWND)pParam;
-	AboutDialogState* st = s_activeAbout;
-
-	SetDialogFooter(st, _T("正在检查更新..."));
-	SetDialogProgress(st, true, 0);
-
-	std::string tagName;
-	CString errMsg;
-	if (!FetchLatestTagViaRedirect(tagName, errMsg))
-	{
-		SetDialogProgress(st, false, 0);
-		CString failText;
-		failText.Format(_T("检查失败：%s（请检查网络或系统代理）"), (LPCTSTR)errMsg);
-		SetDialogFooter(st, failText);
-		if (st == NULL || st->closed)
-		{
-			::MessageBox(NULL, failText, _T("Dittosd 检查更新"), MB_OK | MB_ICONWARNING | MB_TOPMOST);
-		}
-		::InterlockedExchange(&s_updateCheckInProgress, 0);
-		return 0;
-	}
-
-	int remMaj = 0, remMin = 0, remPat = 0;
-	if (!ParseVersionTriplet(tagName, remMaj, remMin, remPat))
-	{
-		SetDialogProgress(st, false, 0);
-		SetDialogFooter(st, _T("检查失败：无法解析远程版本号"));
-		::InterlockedExchange(&s_updateCheckInProgress, 0);
-		return 0;
-	}
-
-	int curMaj = 0, curMin = 0, curPat = 0;
-	CString curVerText = _T("未知");
-	GetCurrentExeVersion(curMaj, curMin, curPat, curVerText);
-
-	CString remVerText(tagName.c_str());
-	if (CompareVersions(curMaj, curMin, curPat, remMaj, remMin, remPat) >= 0)
-	{
-		SetDialogProgress(st, false, 100);
-		CString okText;
-		okText.Format(_T("当前已是最新版本（%s）"), (LPCTSTR)curVerText);
-		SetDialogFooter(st, okText);
-		if (st == NULL || st->closed)
-		{
-			::MessageBox(NULL, okText, _T("Dittosd 检查更新"), MB_OK | MB_ICONINFORMATION | MB_TOPMOST);
-		}
-		::InterlockedExchange(&s_updateCheckInProgress, 0);
-		return 0;
-	}
-
-	SetDialogProgress(st, false, 0);
-	CString foundText;
-	foundText.Format(_T("发现新版本 %s（当前 %s），等待确认更新..."), (LPCTSTR)remVerText, (LPCTSTR)curVerText);
-	SetDialogFooter(st, foundText);
-
-	CString prompt;
-	prompt.Format(_T("发现新版本 %s（当前版本 %s）。\n\n是否立即下载并自动更新重启？"),
-		(LPCTSTR)remVerText, (LPCTSTR)curVerText);
-	HWND parentForMsg = (st != NULL && !st->closed && st->dlgHwnd != NULL) ? st->dlgHwnd : NULL;
-	if (::MessageBox(parentForMsg, prompt, _T("Dittosd 发现新版本"), MB_YESNO | MB_ICONQUESTION | MB_TOPMOST) != IDYES)
-	{
-		CString skipText;
-		skipText.Format(_T("有可用新版本 %s（当前 %s）"), (LPCTSTR)remVerText, (LPCTSTR)curVerText);
-		SetDialogFooter(st, skipText);
-		::InterlockedExchange(&s_updateCheckInProgress, 0);
-		return 0;
-	}
-
-	CString dlStart;
-	dlStart.Format(_T("正在下载 %s... 0%%"), (LPCTSTR)remVerText);
-	SetDialogFooter(st, dlStart);
-	SetDialogProgress(st, false, 0);
-
-	TCHAR tempDir[MAX_PATH] = {};
-	::GetTempPath(MAX_PATH, tempDir);
-	CString tempExe;
-	tempExe.Format(_T("%sDittosd_update_%s.exe"), tempDir, (LPCTSTR)remVerText);
-
-	std::string urlA = "https://github.com/yefire8411/Dittosd/releases/download/" + tagName + "/Ditto.exe";
-	std::wstring wExeUrl(urlA.begin(), urlA.end());
-
-	CString dlErr;
-	if (!WinHttpDownloadFile(wExeUrl, tempExe, st, remVerText, dlErr) || !VerifyDownloadedExe(tempExe))
-	{
-		::DeleteFile(tempExe);
-		SetDialogProgress(st, false, 0);
-		CString failDl;
-		if (dlErr.IsEmpty())
-			failDl = _T("下载文件校验未通过，已保留当前版本");
-		else
-			failDl = dlErr;
-		SetDialogFooter(st, failDl);
-		if (st == NULL || st->closed)
-		{
-			::MessageBox(NULL, failDl, _T("Dittosd 自动更新"), MB_OK | MB_ICONERROR | MB_TOPMOST);
-		}
-		::InterlockedExchange(&s_updateCheckInProgress, 0);
-		return 0;
-	}
-
-	SetDialogProgress(st, false, 100);
-	SetDialogFooter(st, _T("下载校验通过，正在替换并重启..."));
-
-	TCHAR currentExe[MAX_PATH] = {};
-	::GetModuleFileName(NULL, currentExe, MAX_PATH);
-	bool needElevation = !CanWriteToDirectory(currentExe);
-
-	if (!LaunchSelfUpdateScript(currentExe, tempExe, needElevation))
-	{
-		::DeleteFile(tempExe);
-		SetDialogProgress(st, false, 0);
-		SetDialogFooter(st, _T("启动更新脚本失败（可能是取消了权限授权）"));
-		::InterlockedExchange(&s_updateCheckInProgress, 0);
-		return 0;
-	}
-
-	::InterlockedExchange(&s_updateCheckInProgress, 0);
-	if (st != NULL && !st->closed && st->dlgHwnd != NULL && ::IsWindow(st->dlgHwnd))
-	{
-		::PostMessage(st->dlgHwnd, WM_CLOSE, 0, 0);
-	}
-	if (mainHwnd != NULL && ::IsWindow(mainHwnd))
-	{
-		::PostMessage(mainHwnd, WM_CLOSE, 0, 0);
-	}
-	return 0;
-}
-
-static HRESULT CALLBACK AboutTaskDialogCallback(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, LONG_PTR lpRefData)
-{
-	AboutDialogState* st = reinterpret_cast<AboutDialogState*>(lpRefData);
-	if (msg == TDN_CREATED)
-	{
-		if (st != NULL)
-		{
-			st->dlgHwnd = hwnd;
-		}
-		// Center the About dialog on the current monitor work area
-		CRect rcDlg;
-		if (::GetWindowRect(hwnd, &rcDlg))
-		{
-			CPoint ptCursor;
-			::GetCursorPos(&ptCursor);
-			HMONITOR hMon = ::MonitorFromPoint(ptCursor, MONITOR_DEFAULTTONEAREST);
-			MONITORINFO mi = {};
-			mi.cbSize = sizeof(mi);
-			CRect rcWork(0, 0, ::GetSystemMetrics(SM_CXSCREEN), ::GetSystemMetrics(SM_CYSCREEN));
-			if (hMon != NULL && ::GetMonitorInfo(hMon, &mi))
-			{
-				rcWork = mi.rcWork;
-			}
-			int x = rcWork.left + (rcWork.Width() - rcDlg.Width()) / 2;
-			int y = rcWork.top + (rcWork.Height() - rcDlg.Height()) / 2;
-			::SetWindowPos(hwnd, HWND_TOPMOST, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-		}
-	}
-	else if (msg == TDN_HYPERLINK_CLICKED && lParam != 0)
-	{
-		::ShellExecute(NULL, _T("open"), (LPCTSTR)lParam, NULL, NULL, SW_SHOWNORMAL);
-	}
-	else if (msg == TDN_BUTTON_CLICKED)
-	{
-		if (wParam == 1001)
-		{
-			if (st != NULL)
-			{
-				CQuickTapUpdater::CheckForUpdatesAsync(st->mainHwnd);
-			}
-			return S_FALSE; // Keep About dialog open to show live status & download progress
-		}
-		if (wParam == 1002)
-		{
-			::ShellExecute(NULL, _T("open"), _T("https://github.com/yefire8411/Dittosd"), NULL, NULL, SW_SHOWNORMAL);
-			return S_FALSE;
-		}
-	}
-	else if (msg == TDN_VERIFICATION_CLICKED)
-	{
-		CGetSetOptions::SetQuickTapAutoCheckUpdate(wParam != 0 ? TRUE : FALSE);
-	}
-	else if (msg == TDN_DESTROYED)
-	{
-		if (st != NULL)
-		{
-			st->closed = true;
-			st->dlgHwnd = NULL;
-		}
-	}
-	return S_OK;
-}
-
 void CQuickTapUpdater::ShowAboutDialog(HWND mainHwnd)
 {
+	if (s_pAboutWnd != NULL && ::IsWindow(s_pAboutWnd->GetSafeHwnd()))
+	{
+		s_pAboutWnd->ShowWindow(SW_SHOW);
+		s_pAboutWnd->SetForegroundWindow();
+		return;
+	}
+
 	int maj = 0, minv = 0, pat = 0;
 	CString verText = _T("v3.25");
 	GetCurrentExeVersion(maj, minv, pat, verText);
 
-	CString mainInstruction;
-	mainInstruction.Format(_T("Dittosd %s（Ditto 快贴增强定制版）"), (LPCTSTR)verText);
-
-	CString content =
-		_T("作者：yefire8411（基于 Ditto / sabrogden 开源项目定制增强）\r\n")
-		_T("GitHub：<a href=\"https://github.com/yefire8411/Dittosd\">https://github.com/yefire8411/Dittosd</a>\r\n\r\n")
-		_T("核心增强功能：\r\n")
-		_T("• 快贴模式（原 VV 模式）：双击 ; / CapsLock / , / ` / v 光标旁无焦点弹出，默认 9 行（5~9 行可调），1-9/空格直贴、自动清理残留字符、支持过滤与纯文本/图片文件粘贴切换\r\n")
-		_T("• 一键转入搜索：快贴中按 Tab 或点击底部「搜索」按钮自动清理并呼出 Ditto 原生搜索\r\n")
-		_T("• 分辨率/DPI 与远程兼容：实时刷新 Per-Monitor DPI 防止窗口变大，兼容 RustDesk 等远程桌面退格与定位\r\n")
-		_T("• 系统增强：托盘一键「以管理员身份重启」、「管理员权限开机自启」（免 UAC）与页内自动更新");
-
-	CString initialFooter;
-	initialFooter.Format(_T("当前版本：%s（点击上方「检查更新」检测新版本）"), (LPCTSTR)verText);
-
-	HMODULE hComCtl = ::GetModuleHandle(_T("Comctl32.dll"));
-	if (hComCtl == NULL)
-		hComCtl = ::LoadLibrary(_T("Comctl32.dll"));
-
-	typedef HRESULT(WINAPI* TaskDialogIndirectFn)(const TASKDIALOGCONFIG*, int*, int*, BOOL*);
-	TaskDialogIndirectFn pTaskDialogIndirect = hComCtl
-		? (TaskDialogIndirectFn)::GetProcAddress(hComCtl, "TaskDialogIndirect")
-		: NULL;
-
-	if (pTaskDialogIndirect != NULL)
+	CQuickTapAboutWnd* pWnd = new CQuickTapAboutWnd();
+	if (pWnd->CreateAndShow(mainHwnd, verText))
 	{
-		AboutDialogState state;
-		state.mainHwnd = mainHwnd;
-		s_activeAbout = &state;
-
-		TASKDIALOG_BUTTON buttons[2] = {
-			{ 1001, _T("检查更新") },
-			{ 1002, _T("在 GitHub 查看项目") }
-		};
-		TASKDIALOGCONFIG tdc = {};
-		tdc.cbSize = sizeof(tdc);
-		tdc.hwndParent = NULL;
-		tdc.dwFlags = TDF_ENABLE_HYPERLINKS | TDF_ALLOW_DIALOG_CANCELLATION | TDF_SHOW_PROGRESS_BAR;
-		if (CGetSetOptions::GetQuickTapAutoCheckUpdate())
-		{
-			tdc.dwFlags |= TDF_VERIFICATION_FLAG_CHECKED;
-		}
-		tdc.dwCommonButtons = TDCBF_CLOSE_BUTTON;
-		tdc.pszWindowTitle = _T("关于 Dittosd");
-		tdc.pszMainIcon = TD_INFORMATION_ICON;
-		tdc.pszMainInstruction = mainInstruction;
-		tdc.pszContent = content;
-		tdc.pszVerificationText = _T("启动时自动检查更新（发现新版本时提示）");
-		tdc.pszFooter = initialFooter;
-		tdc.cButtons = 2;
-		tdc.pButtons = buttons;
-		tdc.pfCallback = AboutTaskDialogCallback;
-		tdc.lpCallbackData = (LONG_PTR)&state;
-
-		int pressedBtn = 0;
-		pTaskDialogIndirect(&tdc, &pressedBtn, NULL, NULL);
-
-		state.closed = true;
-		s_activeAbout = NULL;
-		return;
+		s_pAboutWnd = pWnd;
 	}
-
-	CString fallback;
-	fallback.Format(
-		_T("%s\n\n作者：yefire8411（基于 Ditto 定制增强）\nGitHub：https://github.com/yefire8411/Dittosd\n\n")
-		_T("是否打开 GitHub 主页？"),
-		(LPCTSTR)mainInstruction);
-	if (::MessageBox(mainHwnd, fallback, _T("关于 Dittosd"), MB_YESNO | MB_ICONINFORMATION | MB_TOPMOST) == IDYES)
+	else
 	{
-		::ShellExecute(NULL, _T("open"), _T("https://github.com/yefire8411/Dittosd"), NULL, NULL, SW_SHOWNORMAL);
+		delete pWnd;
 	}
 }
