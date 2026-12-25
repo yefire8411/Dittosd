@@ -6,10 +6,10 @@
 
 enum QuickTapTriggerKey : long
 {
-	QT_KEY_SEMICOLON = 0, // ';' (VK_OEM_1) - default
+	QT_KEY_SEMICOLON = 0, // ';' (VK_OEM_1)
 	QT_KEY_CAPSLOCK  = 1, // CapsLock (VK_CAPITAL)
 	QT_KEY_COMMA     = 2, // ',' (VK_OEM_COMMA)
-	QT_KEY_BACKTICK  = 3, // '`' (VK_OEM_3)
+	QT_KEY_BACKTICK  = 3, // '`' (VK_OEM_3) - default
 	QT_KEY_V         = 4  // 'v' ('V')
 };
 
@@ -73,4 +73,5 @@ private:
 	bool m_triggerKeyDown;
 	DWORD m_lastTapUpTick;
 	bool m_waitingSecondTap;
+	bool m_swallowTriggerRelease;
 };

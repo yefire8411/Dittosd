@@ -33,7 +33,7 @@ CQuickTapPopupWnd::CQuickTapPopupWnd()
 	, m_hoverIndex(-1)
 	, m_hoverSearchBtn(false)
 	, m_rcSearchBtn(0, 0, 0, 0)
-	, m_triggerKey(QT_KEY_SEMICOLON)
+	, m_triggerKey(QT_KEY_BACKTICK)
 	, m_targetHwnd(NULL)
 	, m_pHook(NULL)
 	, m_dpi(96)
@@ -840,11 +840,9 @@ void CQuickTapPopupWnd::SendCleanupKeysIfNeeded(HWND targetWnd)
 	else
 	{
 		const DWORD holdMs = isRemote ? 15 : 8;
-		const DWORD gapMs = isRemote ? 25 : 10;
 		const DWORD settleMs = isRemote ? 65 : 25;
 
-		SendVirtualKeyTap(VK_BACK, holdMs);
-		::Sleep(gapMs);
+		// The 2nd trigger tap is swallowed in CQuickTapHook, so only the 1st tap needs cleanup.
 		SendVirtualKeyTap(VK_BACK, holdMs);
 		::Sleep(settleMs);
 	}

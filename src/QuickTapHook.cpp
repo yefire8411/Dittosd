@@ -13,11 +13,12 @@ CQuickTapHook::CQuickTapHook()
 	, m_popupHwnd(NULL)
 	, m_enabled(true)
 	, m_popupVisible(false)
-	, m_triggerKey(QT_KEY_SEMICOLON)
-	, m_triggerVk(VK_OEM_1)
+	, m_triggerKey(QT_KEY_BACKTICK)
+	, m_triggerVk(VK_OEM_3)
 	, m_triggerKeyDown(false)
 	, m_lastTapUpTick(0)
 	, m_waitingSecondTap(false)
+	, m_swallowTriggerRelease(false)
 {
 }
 
@@ -30,12 +31,12 @@ UINT CQuickTapHook::TriggerKeyToVk(long triggerKey)
 {
 	switch (triggerKey)
 	{
-	case QT_KEY_CAPSLOCK: return VK_CAPITAL;
-	case QT_KEY_COMMA:    return VK_OEM_COMMA;
-	case QT_KEY_BACKTICK: return VK_OEM_3;
-	case QT_KEY_V:        return 'V';
-	case QT_KEY_SEMICOLON:
-	default:              return VK_OEM_1;
+	case QT_KEY_CAPSLOCK:  return VK_CAPITAL;
+	case QT_KEY_COMMA:     return VK_OEM_COMMA;
+	case QT_KEY_SEMICOLON: return VK_OEM_1;
+	case QT_KEY_V:         return 'V';
+	case QT_KEY_BACKTICK:
+	default:               return VK_OEM_3;
 	}
 }
 
@@ -76,12 +77,14 @@ void CQuickTapHook::Uninstall()
 	}
 	m_popupVisible = false;
 	m_popupHwnd = NULL;
+	m_swallowTriggerRelease = false;
 	ResetTapState();
 }
 
 void CQuickTapHook::SetEnabled(bool enabled)
 {
 	m_enabled = enabled;
+	m_swallowTriggerRelease = false;
 	ResetTapState();
 }
 
@@ -89,6 +92,7 @@ void CQuickTapHook::SetTriggerKey(long triggerKey)
 {
 	m_triggerKey = triggerKey;
 	m_triggerVk = TriggerKeyToVk(triggerKey);
+	m_swallowTriggerRelease = false;
 	ResetTapState();
 }
 
@@ -187,6 +191,23 @@ LRESULT CQuickTapHook::HandleKeyboard(WPARAM wParam, const KBDLLHOOKSTRUCT* pKb)
 	const bool isKeyDown = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
 	const bool isKeyUp = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
 	const DWORD vk = pKb->vkCode;
+
+	// Swallow auto-repeats and the matching key-up of the swallowed 2nd trigger tap
+	if (m_swallowTriggerRelease)
+	{
+		if (vk == m_triggerVk)
+		{
+			if (isKeyUp)
+			{
+				m_swallowTriggerRelease = false;
+			}
+			return 1;
+		}
+		if (isKeyDown && (::GetAsyncKeyState(m_triggerVk) & 0x8000) == 0)
+		{
+			m_swallowTriggerRelease = false;
+		}
+	}
 
 	// When QuickTap popup is visible, intercept navigation/selection keys
 	if (m_popupVisible)
@@ -313,9 +334,16 @@ LRESULT CQuickTapHook::HandleKeyboard(WPARAM wParam, const KBDLLHOOKSTRUCT* pKb)
 		{
 			// Double-tap detected!
 			// For CapsLock: pass through so the 2nd press restores the original CapsLock toggle state.
-			// For symbol/letter keys: pass through; cleanup (2x Backspace or IME Esc) happens on paste.
+			// For symbol/letter keys: swallow the 2nd press/release so IMEs don't combine the pair
+			// (e.g. '``' -> '·'), leaving only the 1st key to be cleaned up on paste.
 			ResetTapState();
+			const bool swallowSecondTap = TriggerKeyNeedsCleanup(m_triggerKey);
+			if (swallowSecondTap)
+			{
+				m_swallowTriggerRelease = true;
+			}
 			::PostMessage(m_targetHwnd, WM_QUICKTAP_TRIGGER, (WPARAM)m_triggerKey, 0);
+			return swallowSecondTap ? 1 : 0;
 		}
 		return 0;
 	}

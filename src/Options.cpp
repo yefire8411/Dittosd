@@ -3304,7 +3304,7 @@ void CGetSetOptions::SetQuickTapTriggerKey(long val)
 
 long CGetSetOptions::GetQuickTapTriggerKey()
 {
-	return GetProfileLong(_T("QuickTapTriggerKey"), 0);
+	return GetProfileLong(_T("QuickTapTriggerKey"), 3);
 }
 
 void CGetSetOptions::SetQuickTapTextAndImageOnly(BOOL val)
