@@ -20,22 +20,22 @@
      - 支持 `1-9`（含小键盘）、`空格`、`回车`、鼠标点击直接上屏；
      - 支持 `↑ / ↓` 选择，`- / =`、`PgUp / PgDn`、鼠标滚轮翻页，`Esc` 或继续打字自动关闭；
      - 按 **`Tab`** 或点击底部 **「搜索 (Tab)」** 按钮可自动清理残留字符并一键转入 Ditto 原生搜索主窗口；
-     - 区分「文 / 图 / 件」类型徽标，剪贴板截图直接显示缩略图与尺寸。
+     - 区分「文 / 图 / 件」类型徽标，剪贴板截图直接显示缩略图与尺寸，已粘贴过的记录左侧显示蓝色竖条标志（与 Ditto 主窗口一致）。
    - **智能过滤与纯文本粘贴**（均可在托盘菜单随时开关）：
      - **只显示文字和图片**（默认开启）：保留文字、剪贴板截图及纯图片文件，过滤其他文件记录；
      - **粘贴为纯文本（图片除外）**（默认开启）：文字去格式粘贴，剪贴板截图原样粘贴，普通文件粘贴文件路径；
      - **图片文件粘贴方式**（默认粘贴图片）：可自由切换「粘贴图片」或「粘贴路径」。
 2. **系统托盘快捷菜单**
    - 右键点击系统托盘 Ditto 图标 → **快贴模式**，可一站式开关快贴、切换触发键、调整过滤/纯文本/图片文件粘贴方式及每页显示 **5~9 行**；
-   - 托盘最外层菜单提供 **「以管理员身份重启」**、**「管理员权限开机自启」**（通过 Windows 计划任务最高权限静默自启、免 UAC 弹窗）以及 **「关于 Dittosd」**（查看版本/作者/GitHub 主页，内置 **「检查更新（GitHub 自动更新）」** 按钮，手动检查确认后自动校验下载替换并重启）。
+   - 托盘最外层菜单精简为仅新增 **「快贴模式 >」** 与 **「Dittosd 选项」** 两项；点开 **「Dittosd 选项」** 可在 Mica 现代圆角卡片窗口中一站式管理管理员权限重启、免 UAC 管理员开机自启、GitHub 自动更新与启动自动检查。
 3. **修复分辨率 / DPI 变化与远程桌面兼容问题**
    - 在分辨率变更与跨屏 DPI 切换时主动刷新目标显示器实时 DPI（Per-Monitor DPI）并自动重建快贴字体，避免二次放大或沿用旧缩放倍率；
    - 增加当前显示器工作区安全尺寸上限钳位，切换任何分辨率都不会再撑爆屏幕；
    - 兼容 RustDesk / mstsc / ToDesk / AnyDesk 等远程桌面客户端：退格清理补齐硬件扫描码 `wScan` 与按键节拍缓冲（解决远程连接残留两个 `;` 未删问题），远程窗口及伪左上角光标自动跟随鼠标指针弹出。
-4. **直接下载发布版（最新 `v3.25.13`）**
-   - **便携版 ZIP（推荐免安装）**：[DittosdPortable_3_25_13_0.zip](https://github.com/yefire8411/Dittosd/releases/download/v3.25.13/DittosdPortable_3_25_13_0.zip)
-   - **64 位安装包**：[DittoSetup_3_25_13_0.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.13/DittoSetup_3_25_13_0.exe)
-   - **独立主程序（直接覆盖）**：[Ditto.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.13/Ditto.exe)
+4. **直接下载发布版（最新 `v3.25.14`）**
+   - **便携版 ZIP（推荐免安装）**：[DittosdPortable_3_25_14_0.zip](https://github.com/yefire8411/Dittosd/releases/download/v3.25.14/DittosdPortable_3_25_14_0.zip)
+   - **64 位安装包**：[DittoSetup_3_25_14_0.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.14/DittoSetup_3_25_14_0.exe)
+   - **独立主程序（直接覆盖）**：[Ditto.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.14/Ditto.exe)
    - 查看全部版本：[GitHub Releases](https://github.com/yefire8411/Dittosd/releases/latest)
 
 ---
@@ -56,21 +56,21 @@ A lightweight custom fork of [Ditto](https://github.com/sabrogden/Ditto) that ke
      - Paste directly with `1–9` (including Numpad), `Space`, `Enter`, or mouse click;
      - Navigate with `↑ / ↓`, turn pages with `- / =`, `PgUp / PgDn`, or mouse wheel; dismiss with `Esc` or by continuing to type;
      - Press **`Tab`** or click **搜索 (Tab)** in the footer to clear residual characters and jump straight into Ditto's native search window;
-     - Visual type badges (Text / Image / File) with inline thumbnails and dimensions for clipboard images.
+     - Visual type badges (Text / Image / File) with inline thumbnails and dimensions for clipboard images, plus a left blue vertical bar for previously pasted items (matching Ditto's main window).
    - **Filtering & Plain-Text Pasting** (all toggleable from the tray menu):
      - **Text & Images Only** (on by default): Keeps text, clipboard images, and image files while filtering out other file entries;
      - **Paste as Plain Text (except images)** (on by default): Strips rich formatting for text, keeps clipboard images intact, and pastes file paths for regular files;
      - **Image File Paste Mode** (default: paste image): Choose between pasting image files as images or as file paths.
 2. **System Tray Menus**
    - Right-click the Ditto tray icon → **快贴模式 (QuickTap Mode)** to toggle QuickTap, change the trigger key, configure filtering/plain-text/image-file behavior, and choose **5–9 rows per page**;
-   - Top-level tray menu provides **Restart as Administrator**, **Admin Auto-Start** (silent elevated logon via Task Scheduler without UAC prompt), and **About Dittosd** (version, author, GitHub link, and built-in **Check for Updates** auto-updater).
+   - Top-level tray menu stays minimal with only **QuickTap Mode** and **Dittosd Options**; opening **Dittosd Options** provides a modern Mica-style card window for admin restart, elevated auto-start (no UAC), GitHub auto-updater, and startup update check.
 3. **Resolution/DPI Window Size Fix & Remote Desktop Compatibility**
    - Refreshes the target monitor's real-time Per-Monitor DPI and rebuilds QuickTap fonts on resolution/DPI changes, clamping both the main window and QuickTap popup safely to the monitor work area.
    - Full remote desktop compatibility (RustDesk, mstsc, ToDesk, AnyDesk, etc.): includes hardware scan codes (`wScan`) with proper key timing to reliably clear residual `;` characters, and automatically falls back to cursor position when remote/self-drawn windows report bogus top-left carets.
-4. **Direct Release Downloads (Latest `v3.25.13`)**
-   - **Portable ZIP (Recommended, no install)**: [DittosdPortable_3_25_13_0.zip](https://github.com/yefire8411/Dittosd/releases/download/v3.25.13/DittosdPortable_3_25_13_0.zip)
-   - **64-bit Installer**: [DittoSetup_3_25_13_0.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.13/DittoSetup_3_25_13_0.exe)
-   - **Standalone Executable (Drop-in replacement)**: [Ditto.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.13/Ditto.exe)
+4. **Direct Release Downloads (Latest `v3.25.14`)**
+   - **Portable ZIP (Recommended, no install)**: [DittosdPortable_3_25_14_0.zip](https://github.com/yefire8411/Dittosd/releases/download/v3.25.14/DittosdPortable_3_25_14_0.zip)
+   - **64-bit Installer**: [DittoSetup_3_25_14_0.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.14/DittoSetup_3_25_14_0.exe)
+   - **Standalone Executable (Drop-in replacement)**: [Ditto.exe](https://github.com/yefire8411/Dittosd/releases/download/v3.25.14/Ditto.exe)
    - All releases: [GitHub Releases](https://github.com/yefire8411/Dittosd/releases/latest)
 
 ---

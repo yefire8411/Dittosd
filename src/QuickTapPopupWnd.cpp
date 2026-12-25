@@ -221,12 +221,14 @@ void CQuickTapPopupWnd::LoadItems()
 	try
 	{
 		CppSQLite3Query q = theApp.m_db.execQuery(
-			_T("SELECT lID, mText FROM Main WHERE bIsGroup = 0 ORDER BY clipOrder DESC LIMIT 160"));
+			_T("SELECT lID, mText, lDate, lastPasteDate FROM Main WHERE bIsGroup = 0 ORDER BY clipOrder DESC LIMIT 160"));
 
 		while (!q.eof() && (int)m_items.size() < maxItems)
 		{
 			int clipId = q.getIntField(_T("lID"));
 			CString mText = q.getStringField(_T("mText"));
+			__int64 dateCopied = q.getInt64Field(_T("lDate"));
+			__int64 datePasted = q.getInt64Field(_T("lastPasteDate"));
 
 			bool hasImage = false;
 			bool hasHDrop = false;
@@ -260,6 +262,7 @@ void CQuickTapPopupWnd::LoadItems()
 
 			QuickTapItem item;
 			item.clipId = clipId;
+			item.wasPasted = (dateCopied != datePasted);
 
 			if (hasHDrop)
 			{
@@ -1002,8 +1005,16 @@ void CQuickTapPopupWnd::OnPaint()
 			memDC.FillSolidRect(&rcRow, RGB(225, 238, 255));
 		}
 
-		// Index number (1..5)
-		CRect rcNum(rcRow.left + ScaleDpi(6), rcRow.top, rcRow.left + ScaleDpi(22), rcRow.bottom);
+		// Blue vertical indicator bar for previously pasted items (matching Ditto main window)
+		if (item.wasPasted)
+		{
+			CRect rcPasted(rcRow.left + 1, rcRow.top + ScaleDpi(3),
+				rcRow.left + 1 + ScaleDpi(3), rcRow.bottom - ScaleDpi(3));
+			memDC.FillSolidRect(&rcPasted, CGetSetOptions::m_Theme.ClipPastedColor());
+		}
+
+		// Index number (1..9)
+		CRect rcNum(rcRow.left + ScaleDpi(8), rcRow.top, rcRow.left + ScaleDpi(24), rcRow.bottom);
 		CFont* pOldFont = memDC.SelectObject(&m_fontText);
 		memDC.SetTextColor(isSelected ? RGB(20, 95, 200) : RGB(110, 118, 130));
 		CString numStr;

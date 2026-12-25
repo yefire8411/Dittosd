@@ -1370,36 +1370,8 @@ void CMainFrame::UpdateQuickTapTrayMenu()
 	UINT insertPos = (pSubMenu->GetMenuItemCount() >= 1) ? 1 : 0;
 	pSubMenu->InsertMenu(insertPos, MF_BYPOSITION | MF_POPUP | MF_STRING,
 		(UINT_PTR)qtMenu.Detach(), _T("快贴模式"));
-
-	// Insert admin & update actions on the top-level tray menu just above "Exit"
-	int exitPos = pSubMenu->GetMenuItemCount();
-	for (int i = 0; i < pSubMenu->GetMenuItemCount(); ++i)
-	{
-		if (pSubMenu->GetMenuItemID(i) == ID_FIRST_EXIT)
-		{
-			exitPos = i;
-			break;
-		}
-	}
-
-	UINT pos = (UINT)exitPos;
-	if (pos > 0 && !(pSubMenu->GetMenuState(pos - 1, MF_BYPOSITION) & MF_SEPARATOR))
-	{
-		pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_SEPARATOR);
-	}
-	if (CQuickTapUpdater::IsRunningAsAdmin())
-	{
-		pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_STRING | MF_GRAYED, ID_QUICKTAP_RESTART_ADMIN, _T("已以管理员权限运行"));
-	}
-	else
-	{
-		pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_STRING, ID_QUICKTAP_RESTART_ADMIN, _T("以管理员身份重启"));
-	}
-	const BOOL adminAutoStart = CGetSetOptions::GetQuickTapAdminAutoStart();
-	pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_STRING | (adminAutoStart ? MF_CHECKED : MF_UNCHECKED),
-		ID_QUICKTAP_ADMIN_AUTOSTART, _T("管理员权限开机自启"));
-	pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_STRING, ID_QUICKTAP_ABOUT, _T("关于 Dittosd"));
-	pSubMenu->InsertMenu(pos++, MF_BYPOSITION | MF_SEPARATOR);
+	pSubMenu->InsertMenu(insertPos + 1, MF_BYPOSITION | MF_STRING,
+		ID_QUICKTAP_ABOUT, _T("Dittosd 选项"));
 }
 
 void CMainFrame::OnQuickTapCommand(UINT nID)

@@ -21,6 +21,7 @@ struct QuickTapItem
 	int imgWidth;
 	int imgHeight;
 	HBITMAP hThumb;
+	bool wasPasted;
 
 	QuickTapItem()
 		: clipId(0)
@@ -28,6 +29,7 @@ struct QuickTapItem
 		, imgWidth(0)
 		, imgHeight(0)
 		, hThumb(NULL)
+		, wasPasted(false)
 	{
 	}
 };

@@ -29,6 +29,8 @@ public:
 		: m_mainHwnd(NULL)
 		, m_dpi(96)
 		, m_hoverGithub(false)
+		, m_hoverAdminBtn(false)
+		, m_hoverAdminAuto(false)
 		, m_hoverCheck(false)
 		, m_hoverToggle(false)
 		, m_busy(false)
@@ -71,9 +73,13 @@ private:
 	CString m_verText;
 	CString m_statusText;
 	CRect m_rcGithubBtn;
+	CRect m_rcAdminBtn;
+	CRect m_rcAdminAutoToggle;
 	CRect m_rcCheckBtn;
 	CRect m_rcToggle;
 	bool m_hoverGithub;
+	bool m_hoverAdminBtn;
+	bool m_hoverAdminAuto;
 	bool m_hoverCheck;
 	bool m_hoverToggle;
 	bool m_busy;
@@ -206,7 +212,7 @@ bool CQuickTapAboutWnd::CreateAndShow(HWND mainHwnd, const CString& verText)
 		rcWork = mi.rcWork;
 	}
 
-	CRect rcClient(0, 0, S(416), S(452));
+	CRect rcClient(0, 0, S(420), S(468));
 	DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN;
 	::AdjustWindowRectEx(&rcClient, style, FALSE, 0);
 
@@ -215,7 +221,7 @@ bool CQuickTapAboutWnd::CreateAndShow(HWND mainHwnd, const CString& verText)
 	int x = rcWork.left + (rcWork.Width() - winW) / 2;
 	int y = rcWork.top + (rcWork.Height() - winH) / 2;
 
-	BOOL ok = CreateEx(0, ABOUT_WND_CLASS, _T("关于 Dittosd"), style, x, y, winW, winH, NULL, NULL);
+	BOOL ok = CreateEx(0, ABOUT_WND_CLASS, _T("Dittosd 选项"), style, x, y, winW, winH, NULL, NULL);
 	if (!ok)
 		return false;
 
@@ -263,17 +269,23 @@ BOOL CQuickTapAboutWnd::OnEraseBkgnd(CDC* /*pDC*/)
 
 void CQuickTapAboutWnd::OnMouseMove(UINT /*nFlags*/, CPoint point)
 {
+	bool isAdmin = CQuickTapUpdater::IsRunningAsAdmin();
 	bool hGit = m_rcGithubBtn.PtInRect(point) != FALSE;
+	bool hAdm = (!isAdmin && m_rcAdminBtn.PtInRect(point) != FALSE);
+	bool hAdmAuto = m_rcAdminAutoToggle.PtInRect(point) != FALSE;
 	bool hChk = (!m_busy && m_rcCheckBtn.PtInRect(point) != FALSE);
 	bool hTog = m_rcToggle.PtInRect(point) != FALSE;
 
-	if (hGit || hChk || hTog)
+	if (hGit || hAdm || hAdmAuto || hChk || hTog)
 	{
 		::SetCursor(::LoadCursor(NULL, IDC_HAND));
 	}
-	if (hGit != m_hoverGithub || hChk != m_hoverCheck || hTog != m_hoverToggle)
+	if (hGit != m_hoverGithub || hAdm != m_hoverAdminBtn || hAdmAuto != m_hoverAdminAuto ||
+		hChk != m_hoverCheck || hTog != m_hoverToggle)
 	{
 		m_hoverGithub = hGit;
+		m_hoverAdminBtn = hAdm;
+		m_hoverAdminAuto = hAdmAuto;
 		m_hoverCheck = hChk;
 		m_hoverToggle = hTog;
 		Invalidate(FALSE);
@@ -285,6 +297,20 @@ void CQuickTapAboutWnd::OnLButtonDown(UINT /*nFlags*/, CPoint point)
 	if (m_rcGithubBtn.PtInRect(point))
 	{
 		::ShellExecute(NULL, _T("open"), _T("https://github.com/yefire8411/Dittosd"), NULL, NULL, SW_SHOWNORMAL);
+		return;
+	}
+	if (!CQuickTapUpdater::IsRunningAsAdmin() && m_rcAdminBtn.PtInRect(point))
+	{
+		if (CQuickTapUpdater::RestartAsAdmin(m_mainHwnd))
+		{
+			DestroyWindow();
+		}
+		return;
+	}
+	if (m_rcAdminAutoToggle.PtInRect(point))
+	{
+		CQuickTapUpdater::SetAdminAutoStart(!CGetSetOptions::GetQuickTapAdminAutoStart());
+		Invalidate(FALSE);
 		return;
 	}
 	if (!m_busy && m_rcCheckBtn.PtInRect(point))
@@ -370,16 +396,34 @@ void CQuickTapAboutWnd::OnPaint()
 		memDC.SelectObject(oldF);
 	};
 
+	auto drawToggle = [&](const CRect& r, bool on, bool hovered) {
+		Gdiplus::GraphicsPath tPath;
+		AddRoundedRectPath(tPath, (float)r.left, (float)r.top,
+			(float)r.Width(), (float)r.Height(), (float)r.Height() / 2.0f);
+		Gdiplus::Color trackColor = on
+			? (hovered ? Gdiplus::Color(255, 16, 152, 86) : Gdiplus::Color(255, 22, 168, 98))
+			: (hovered ? Gdiplus::Color(255, 185, 192, 204) : Gdiplus::Color(255, 204, 210, 220));
+		Gdiplus::SolidBrush trackBrush(trackColor);
+		g.FillPath(&trackBrush, &tPath);
+
+		float knobPad = (float)S(2);
+		float knobD = (float)r.Height() - knobPad * 2.0f;
+		float knobX = on ? ((float)r.right - knobPad - knobD) : ((float)r.left + knobPad);
+		float knobY = (float)r.top + knobPad;
+		Gdiplus::SolidBrush knobBrush(Gdiplus::Color(255, 255, 255, 255));
+		g.FillEllipse(&knobBrush, knobX, knobY, knobD, knobD);
+	};
+
 	memDC.SetBkMode(TRANSPARENT);
 
 	// --- Card 1: Hero App Info ---
-	int card1Y = S(16);
-	int card1H = S(176);
+	int card1Y = S(14);
+	int card1H = S(168);
 	drawCard(card1Y, card1H);
 
-	int iconSize = S(44);
+	int iconSize = S(42);
 	int iconX = (rc.Width() - iconSize) / 2;
-	int iconY = card1Y + S(16);
+	int iconY = card1Y + S(14);
 	if (m_hAppIcon != NULL)
 	{
 		::DrawIconEx(memDC.GetSafeHdc(), iconX, iconY, m_hAppIcon, iconSize, iconSize, 0, NULL, DI_NORMAL);
@@ -389,7 +433,7 @@ void CQuickTapAboutWnd::OnPaint()
 	memDC.SetTextColor(RGB(24, 30, 42));
 	CString titleStr;
 	titleStr.Format(_T("Dittosd %s"), (LPCTSTR)m_verText);
-	CRect rcTitle(margin + S(12), iconY + iconSize + S(8), margin + cardW - S(12), iconY + iconSize + S(32));
+	CRect rcTitle(margin + S(12), iconY + iconSize + S(6), margin + cardW - S(12), iconY + iconSize + S(30));
 	memDC.DrawText(titleStr, &rcTitle, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
 	memDC.SelectObject(&m_fontSub);
@@ -399,28 +443,68 @@ void CQuickTapAboutWnd::OnPaint()
 
 	memDC.SelectObject(&m_fontSmall);
 	memDC.SetTextColor(RGB(130, 138, 152));
-	CRect rcAuthor(margin + S(12), rcSub.bottom + S(2), margin + cardW - S(12), rcSub.bottom + S(20));
-	memDC.DrawText(_T("作者：yefire8411 · 基于 Ditto 开源项目定制"), &rcAuthor, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+	CRect rcAuthor(margin + S(12), rcSub.bottom + S(1), margin + cardW - S(12), rcSub.bottom + S(19));
+	memDC.DrawText(_T("作者：yefire8411 · 快贴 5~9 行 / Tab 搜索 / DPI 与远程适配"), &rcAuthor, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
 	int gitBtnW = S(156);
-	int gitBtnH = S(30);
-	m_rcGithubBtn = CRect((rc.Width() - gitBtnW) / 2, rcAuthor.bottom + S(10),
-		(rc.Width() + gitBtnW) / 2, rcAuthor.bottom + S(10) + gitBtnH);
+	int gitBtnH = S(28);
+	m_rcGithubBtn = CRect((rc.Width() - gitBtnW) / 2, rcAuthor.bottom + S(8),
+		(rc.Width() + gitBtnW) / 2, rcAuthor.bottom + S(8) + gitBtnH);
 	drawButton(m_rcGithubBtn, _T("在 GitHub 查看项目"), m_hoverGithub, false);
 
-	// --- Card 2: Feature Highlights ---
-	int card2Y = card1Y + card1H + S(12);
-	int card2H = S(84);
+	int innerL = margin + S(16);
+	int innerR = margin + cardW - S(16);
+	int togW = S(38);
+	int togH = S(20);
+
+	// --- Section label: 权限与启动 ---
+	int sec1Y = card1Y + card1H + S(10);
+	memDC.SelectObject(&m_fontSmall);
+	memDC.SetTextColor(RGB(115, 124, 140));
+	CRect rcSec1(margin + S(4), sec1Y, margin + cardW, sec1Y + S(18));
+	memDC.DrawText(_T("权限与启动"), &rcSec1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+	// --- Card 2: Admin & Auto-Start ---
+	int card2Y = rcSec1.bottom + S(4);
+	int card2H = S(86);
 	drawCard(card2Y, card2H);
 
-	memDC.SelectObject(&m_fontSmall);
-	memDC.SetTextColor(RGB(72, 82, 98));
-	CRect rcFeat(margin + S(16), card2Y + S(11), margin + cardW - S(16), card2Y + card2H - S(10));
-	CString feats =
-		_T("• 快贴模式：双击 ; / CapsLock / , / ` / v 光标旁弹出，5~9 行可调，Tab 搜全部\r\n")
-		_T("• 兼容优化：Per-Monitor DPI 防变大，RustDesk 等远程桌面退格与定位适配\r\n")
-		_T("• 系统增强：托盘一键管理员重启、免 UAC 管理员开机自启");
-	memDC.DrawText(feats, &rcFeat, DT_LEFT | DT_TOP | DT_WORDBREAK);
+	int aRow1Y = card2Y + S(8);
+	int aRow1H = S(32);
+	memDC.SelectObject(&m_fontBody);
+	memDC.SetTextColor(RGB(36, 42, 54));
+	CRect rcAdmLbl(innerL, aRow1Y, innerR - S(130), aRow1Y + aRow1H);
+	memDC.DrawText(_T("管理员权限运行"), &rcAdmLbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+	bool isAdmin = CQuickTapUpdater::IsRunningAsAdmin();
+	if (isAdmin)
+	{
+		m_rcAdminBtn.SetRectEmpty();
+		memDC.SelectObject(&m_fontSmall);
+		memDC.SetTextColor(RGB(22, 138, 78));
+		CRect rcAdmOk(innerR - S(128), aRow1Y, innerR, aRow1Y + aRow1H);
+		memDC.DrawText(_T("✓ 已以管理员权限运行"), &rcAdmOk, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+	}
+	else
+	{
+		int admBtnW = S(118);
+		int admBtnH = S(26);
+		m_rcAdminBtn = CRect(innerR - admBtnW, aRow1Y + (aRow1H - admBtnH) / 2, innerR, aRow1Y + (aRow1H + admBtnH) / 2);
+		drawButton(m_rcAdminBtn, _T("以管理员身份重启"), m_hoverAdminBtn, false);
+	}
+
+	int aDivY = aRow1Y + aRow1H + S(4);
+	memDC.FillSolidRect(innerL, aDivY, innerR - innerL, 1, RGB(238, 241, 246));
+
+	int aRow2Y = aDivY + S(4);
+	int aRow2H = S(30);
+	memDC.SelectObject(&m_fontBody);
+	memDC.SetTextColor(RGB(36, 42, 54));
+	CRect rcAdmAutoLbl(innerL, aRow2Y, innerR - S(56), aRow2Y + aRow2H);
+	memDC.DrawText(_T("管理员权限开机自启（免 UAC 弹窗）"), &rcAdmAutoLbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+	m_rcAdminAutoToggle = CRect(innerR - togW, aRow2Y + (aRow2H - togH) / 2, innerR, aRow2Y + (aRow2H + togH) / 2);
+	drawToggle(m_rcAdminAutoToggle, CGetSetOptions::GetQuickTapAdminAutoStart() != FALSE, m_hoverAdminAuto);
 
 	// --- Section label: 更新 ---
 	int secY = card2Y + card2H + S(10);
@@ -429,16 +513,13 @@ void CQuickTapAboutWnd::OnPaint()
 	CRect rcSec(margin + S(4), secY, margin + cardW, secY + S(18));
 	memDC.DrawText(_T("更新"), &rcSec, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-	// --- Card 3: Update Card ---
+	// --- Card 3: Update Card (2 compact rows inside white card) ---
 	int card3Y = rcSec.bottom + S(4);
-	int card3H = rc.Height() - card3Y - S(16);
+	int card3H = S(84);
 	drawCard(card3Y, card3H);
 
-	int innerL = margin + S(16);
-	int innerR = margin + cardW - S(16);
-
 	// Row 1: Current version + Check Update button
-	int row1Y = card3Y + S(10);
+	int row1Y = card3Y + S(8);
 	int row1H = S(32);
 	memDC.SelectObject(&m_fontBody);
 	memDC.SetTextColor(RGB(36, 42, 54));
@@ -448,76 +529,53 @@ void CQuickTapAboutWnd::OnPaint()
 	memDC.DrawText(verLine, &rcVer, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
 	int chkW = S(88);
-	int chkH = S(28);
+	int chkH = S(26);
 	m_rcCheckBtn = CRect(innerR - chkW, row1Y + (row1H - chkH) / 2, innerR, row1Y + (row1H + chkH) / 2);
 	drawButton(m_rcCheckBtn, m_busy ? _T("检查中...") : _T("检查更新"), m_hoverCheck, m_busy);
 
 	// Divider 1
-	int div1Y = row1Y + row1H + S(6);
+	int div1Y = row1Y + row1H + S(4);
 	memDC.FillSolidRect(innerL, div1Y, innerR - innerL, 1, RGB(238, 241, 246));
 
 	// Row 2: Auto-check toggle switch
-	int row2Y = div1Y + S(6);
+	int row2Y = div1Y + S(4);
 	int row2H = S(30);
 	memDC.SelectObject(&m_fontBody);
 	memDC.SetTextColor(RGB(36, 42, 54));
 	CRect rcAutoLbl(innerL, row2Y, innerR - S(56), row2Y + row2H);
 	memDC.DrawText(_T("启动时自动检查更新"), &rcAutoLbl, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
 
-	int togW = S(38);
-	int togH = S(20);
 	m_rcToggle = CRect(innerR - togW, row2Y + (row2H - togH) / 2, innerR, row2Y + (row2H + togH) / 2);
-	BOOL autoCheck = CGetSetOptions::GetQuickTapAutoCheckUpdate();
-	{
-		Gdiplus::GraphicsPath tPath;
-		AddRoundedRectPath(tPath, (float)m_rcToggle.left, (float)m_rcToggle.top,
-			(float)togW, (float)togH, (float)togH / 2.0f);
-		Gdiplus::Color trackColor = autoCheck
-			? (m_hoverToggle ? Gdiplus::Color(255, 16, 152, 86) : Gdiplus::Color(255, 22, 168, 98))
-			: (m_hoverToggle ? Gdiplus::Color(255, 185, 192, 204) : Gdiplus::Color(255, 204, 210, 220));
-		Gdiplus::SolidBrush trackBrush(trackColor);
-		g.FillPath(&trackBrush, &tPath);
+	drawToggle(m_rcToggle, CGetSetOptions::GetQuickTapAutoCheckUpdate() != FALSE, m_hoverToggle);
 
-		float knobPad = (float)S(2);
-		float knobD = (float)togH - knobPad * 2.0f;
-		float knobX = autoCheck ? ((float)m_rcToggle.right - knobPad - knobD) : ((float)m_rcToggle.left + knobPad);
-		float knobY = (float)m_rcToggle.top + knobPad;
-		Gdiplus::SolidBrush knobBrush(Gdiplus::Color(255, 255, 255, 255));
-		g.FillEllipse(&knobBrush, knobX, knobY, knobD, knobD);
-	}
-
-	// Divider 2
-	int div2Y = row2Y + row2H + S(6);
-	memDC.FillSolidRect(innerL, div2Y, innerR - innerL, 1, RGB(238, 241, 246));
-
-	// Row 3: Status text + thin modern progress bar (only when active)
-	int row3Y = div2Y + S(7);
+	// Status text + thin progress bar OUTSIDE below the white card (matching Mica layout)
+	int statusY = card3Y + card3H + S(8);
 	memDC.SelectObject(&m_fontSmall);
 	if (m_isError)
 		memDC.SetTextColor(RGB(200, 56, 56));
 	else if (m_isSuccess)
 		memDC.SetTextColor(RGB(22, 138, 78));
 	else
-		memDC.SetTextColor(RGB(110, 120, 136));
+		memDC.SetTextColor(RGB(115, 124, 140));
 
-	CRect rcStatus(innerL, row3Y, innerR, row3Y + S(18));
+	CRect rcStatus(margin + S(6), statusY, margin + cardW - S(6), statusY + S(18));
 	memDC.DrawText(m_statusText, &rcStatus, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
 
 	if (m_progressPercent >= 0 || m_progressPercent == -2)
 	{
 		int barY = rcStatus.bottom + S(5);
 		int barH = S(4);
-		int barW = innerR - innerL;
+		int barW = cardW - S(12);
 		Gdiplus::GraphicsPath bgPath;
-		AddRoundedRectPath(bgPath, (float)innerL, (float)barY, (float)barW, (float)barH, (float)barH / 2.0f);
-		Gdiplus::SolidBrush bgBrush(Gdiplus::Color(255, 232, 237, 245));
+		AddRoundedRectPath(bgPath, (float)(margin + S(6)), (float)barY, (float)barW, (float)barH, (float)barH / 2.0f);
+		Gdiplus::SolidBrush bgBrush(Gdiplus::Color(255, 224, 230, 240));
 		g.FillPath(&bgBrush, &bgPath);
 
 		int fillW = (m_progressPercent == -2) ? (barW / 3) : (barW * min(100, m_progressPercent) / 100);
 		if (fillW > barH)
 		{
 			Gdiplus::GraphicsPath fgPath;
-			AddRoundedRectPath(fgPath, (float)innerL, (float)barY, (float)fillW, (float)barH, (float)barH / 2.0f);
+			AddRoundedRectPath(fgPath, (float)(margin + S(6)), (float)barY, (float)fillW, (float)barH, (float)barH / 2.0f);
 			Gdiplus::SolidBrush fgBrush(Gdiplus::Color(255, 36, 122, 240));
 			g.FillPath(&fgBrush, &fgPath);
 		}
