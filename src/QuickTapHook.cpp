@@ -182,8 +182,10 @@ LRESULT CQuickTapHook::HandleMouse(WPARAM wParam, const MSLLHOOKSTRUCT* pMs)
 
 LRESULT CQuickTapHook::HandleKeyboard(WPARAM wParam, const KBDLLHOOKSTRUCT* pKb)
 {
-	// Ignore synthetic/injected keys (e.g. our own Backspace/Esc/Ctrl+V)
-	if ((pKb->flags & LLKHF_INJECTED) != 0)
+	// Ignore only synthetic keys injected by QuickTap itself (e.g. Backspace/Esc cleanup),
+	// so remote desktop tools (RustDesk/RDP/ToDesk/AnyDesk) forwarding keystrokes via
+	// SendInput (LLKHF_INJECTED) on the controlled host can still trigger and operate QuickTap.
+	if ((pKb->flags & LLKHF_INJECTED) != 0 && pKb->dwExtraInfo == QUICKTAP_INJECTED_EXTRA_INFO)
 	{
 		return 0;
 	}

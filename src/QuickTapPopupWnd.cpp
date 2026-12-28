@@ -1133,6 +1133,7 @@ static void SendVirtualKeyTap(WORD vk, DWORD holdMs)
 	down.type = INPUT_KEYBOARD;
 	down.ki.wVk = vk;
 	down.ki.wScan = scan;
+	down.ki.dwExtraInfo = QUICKTAP_INJECTED_EXTRA_INFO;
 	::SendInput(1, &down, sizeof(INPUT));
 
 	if (holdMs > 0)
@@ -1145,6 +1146,7 @@ static void SendVirtualKeyTap(WORD vk, DWORD holdMs)
 	up.ki.wVk = vk;
 	up.ki.wScan = scan;
 	up.ki.dwFlags = KEYEVENTF_KEYUP;
+	up.ki.dwExtraInfo = QUICKTAP_INJECTED_EXTRA_INFO;
 	::SendInput(1, &up, sizeof(INPUT));
 }
 

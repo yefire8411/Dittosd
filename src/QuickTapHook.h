@@ -4,6 +4,9 @@
 #define WM_QUICKTAP_ACTION  (WM_APP + 211)
 #define WM_QUICKTAP_CLOSE   (WM_APP + 212)
 
+// ExtraInfo tag for synthetic keys injected by QuickTap itself (Backspace/Esc cleanup)
+static const ULONG_PTR QUICKTAP_INJECTED_EXTRA_INFO = (ULONG_PTR)0x44545154UL; // 'DTQT'
+
 enum QuickTapTriggerKey : long
 {
 	QT_KEY_SEMICOLON = 0, // ';' (VK_OEM_1)
