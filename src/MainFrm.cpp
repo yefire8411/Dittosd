@@ -1447,6 +1447,7 @@ void CMainFrame::OnQuickTapCommand(UINT nID)
 		break;
 	}
 	UpdateQuickTapTrayMenu();
+	CQuickTapUpdater::RefreshAboutDialog();
 }
 
 void CMainFrame::OnFirstNewclip()

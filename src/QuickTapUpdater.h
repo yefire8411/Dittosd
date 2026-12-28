@@ -9,6 +9,7 @@ public:
 	static void CheckForUpdatesAsync(HWND mainHwnd);
 	static void CheckForUpdatesSilentAsync(HWND mainHwnd);
 	static void ShowAboutDialog(HWND mainHwnd);
+	static void RefreshAboutDialog();
 
 private:
 	static UINT AFX_CDECL UpdateWorkerThread(LPVOID pParam);

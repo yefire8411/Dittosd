@@ -12,8 +12,8 @@
    - 暂存本次需要提交的文件。
 
 2. **提交代码**
-   - 提交信息使用简洁英文 Conventional Commits 风格（如 `feat: ...`、`fix: ...`、`docs: ...`、`ci: ...`）。
-   - 注意：GitHub Actions（`.github/workflows/release-dittosd.yml`）会自动提取上一个 `v*` 标签至 `HEAD` 的 commit 记录生成 Release Changelog，因此提交信息应清晰可读。
+   - 提交信息使用 Conventional Commits 风格，**必须同时包含中英文双语说明**（格式如 `feat: 中文说明 / English summary`、`fix: 中文说明 / English summary`、`docs: ...`、`ci: ...`）。
+   - 注意：GitHub Actions（`.github/workflows/release-dittosd.yml`）会自动提取上一个 `v*` 标签至 `HEAD` 的 commit 标题生成 Release Changelog，因此每条 commit 标题都必须默认带中英文，确保发布的更新日志同时呈现中英文内容。
 
 3. **递增版本号并打轻量标签（发版推送）**
    - 查询当前最新标签：
