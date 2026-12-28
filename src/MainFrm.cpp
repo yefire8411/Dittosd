@@ -4,6 +4,7 @@
 #include "stdafx.h"
 #include "CP_Main.h"
 #include "MainFrm.h"
+#include "QuickTapImagePreviewWnd.h"
 #include "afxole.h"
 #include "Misc.h"
 #include "CopyProperties.h"
@@ -1262,6 +1263,8 @@ void CMainFrame::OnDestroy()
 	{
 		m_pEditFrameWnd->DestroyWindow();
 	}
+
+	CQuickTapImagePreviewWnd::ShutdownShared();
 
     CFrameWnd::OnDestroy();
 }

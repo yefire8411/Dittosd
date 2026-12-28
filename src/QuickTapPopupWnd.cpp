@@ -1,11 +1,13 @@
 ﻿#include "stdafx.h"
 #include "CP_Main.h"
 #include "QuickTapPopupWnd.h"
+#include "QuickTapImagePreviewWnd.h"
 #include "ProcessPaste.h"
 #include "SpecialPasteOptions.h"
 #include "ImageHelper.h"
 #include <imm.h>
 #include <shlobj.h>
+#include <process.h>
 #include <algorithm>
 
 #ifndef IMC_GETOPENSTATUS
@@ -21,17 +23,24 @@ BEGIN_MESSAGE_MAP(CQuickTapPopupWnd, CWnd)
 	ON_WM_ERASEBKGND()
 	ON_WM_MOUSEACTIVATE()
 	ON_WM_MOUSEMOVE()
+	ON_WM_MOUSELEAVE()
 	ON_WM_LBUTTONDOWN()
 	ON_WM_MOUSEWHEEL()
 	ON_WM_DESTROY()
+	ON_MESSAGE(WM_QUICKTAP_THUMB_READY, OnThumbReady)
 END_MESSAGE_MAP()
 
 CQuickTapPopupWnd::CQuickTapPopupWnd()
-	: m_itemsPerPage(9)
+	: m_thumbCacheTick(0)
+	, m_thumbWakeEvent(NULL)
+	, m_thumbThread(NULL)
+	, m_stopThumbThread(false)
+	, m_itemsPerPage(9)
 	, m_currentPage(0)
 	, m_selectedIndex(0)
 	, m_hoverIndex(-1)
 	, m_hoverSearchBtn(false)
+	, m_trackingMouseLeave(false)
 	, m_rcSearchBtn(0, 0, 0, 0)
 	, m_triggerKey(QT_KEY_BACKTICK)
 	, m_targetHwnd(NULL)
@@ -39,24 +48,174 @@ CQuickTapPopupWnd::CQuickTapPopupWnd()
 	, m_dpi(96)
 	, m_fontDpi(0)
 {
+	::InitializeCriticalSection(&m_thumbLock);
 }
 
 CQuickTapPopupWnd::~CQuickTapPopupWnd()
 {
+	StopThumbThread();
 	ClearItems();
+	ClearThumbCache();
+	::DeleteCriticalSection(&m_thumbLock);
 }
 
 void CQuickTapPopupWnd::ClearItems()
 {
-	for (size_t i = 0; i < m_items.size(); ++i)
+	m_items.clear();
+}
+
+void CQuickTapPopupWnd::ClearThumbCache()
+{
+	for (std::unordered_map<int, QuickTapThumbCacheEntry>::iterator it = m_thumbCache.begin();
+		it != m_thumbCache.end(); ++it)
 	{
-		if (m_items[i].hThumb != NULL)
+		if (it->second.hThumb != NULL)
 		{
-			::DeleteObject(m_items[i].hThumb);
-			m_items[i].hThumb = NULL;
+			::DeleteObject(it->second.hThumb);
+			it->second.hThumb = NULL;
 		}
 	}
-	m_items.clear();
+	m_thumbCache.clear();
+}
+
+void CQuickTapPopupWnd::EvictThumbCacheIfNeeded()
+{
+	while (m_thumbCache.size() > MAX_THUMB_CACHE)
+	{
+		std::unordered_map<int, QuickTapThumbCacheEntry>::iterator oldest = m_thumbCache.end();
+		for (std::unordered_map<int, QuickTapThumbCacheEntry>::iterator it = m_thumbCache.begin();
+			it != m_thumbCache.end(); ++it)
+		{
+			if (oldest == m_thumbCache.end() || it->second.lastUsed < oldest->second.lastUsed)
+			{
+				oldest = it;
+			}
+		}
+		if (oldest == m_thumbCache.end())
+			break;
+		if (oldest->second.hThumb != NULL)
+		{
+			::DeleteObject(oldest->second.hThumb);
+		}
+		m_thumbCache.erase(oldest);
+	}
+}
+
+HBITMAP CQuickTapPopupWnd::FindCachedThumbnail(int clipId) const
+{
+	std::unordered_map<int, QuickTapThumbCacheEntry>::const_iterator it = m_thumbCache.find(clipId);
+	if (it != m_thumbCache.end())
+	{
+		return it->second.hThumb;
+	}
+	return NULL;
+}
+
+void CQuickTapPopupWnd::StartThumbThreadIfNeeded()
+{
+	if (m_thumbThread != NULL)
+		return;
+
+	m_stopThumbThread = false;
+	if (m_thumbWakeEvent == NULL)
+	{
+		m_thumbWakeEvent = ::CreateEvent(NULL, FALSE, FALSE, NULL);
+	}
+	if (m_thumbWakeEvent != NULL)
+	{
+		m_thumbThread = (HANDLE)::_beginthreadex(NULL, 0, &CQuickTapPopupWnd::ThumbWorkerEntry, this, 0, NULL);
+	}
+}
+
+void CQuickTapPopupWnd::StopThumbThread()
+{
+	if (m_thumbThread != NULL)
+	{
+		m_stopThumbThread = true;
+		if (m_thumbWakeEvent != NULL)
+		{
+			::SetEvent(m_thumbWakeEvent);
+		}
+		::WaitForSingleObject(m_thumbThread, 2000);
+		::CloseHandle(m_thumbThread);
+		m_thumbThread = NULL;
+	}
+	if (m_thumbWakeEvent != NULL)
+	{
+		::CloseHandle(m_thumbWakeEvent);
+		m_thumbWakeEvent = NULL;
+	}
+
+	::EnterCriticalSection(&m_thumbLock);
+	m_pendingThumbJobs.clear();
+	m_inFlightThumbIds.clear();
+	for (size_t i = 0; i < m_completedThumbs.size(); ++i)
+	{
+		if (m_completedThumbs[i].hThumb != NULL)
+		{
+			::DeleteObject(m_completedThumbs[i].hThumb);
+		}
+	}
+	m_completedThumbs.clear();
+	::LeaveCriticalSection(&m_thumbLock);
+}
+
+unsigned __stdcall CQuickTapPopupWnd::ThumbWorkerEntry(void* pParam)
+{
+	CQuickTapPopupWnd* pThis = reinterpret_cast<CQuickTapPopupWnd*>(pParam);
+	if (pThis != NULL)
+	{
+		pThis->ThumbWorkerLoop();
+	}
+	return 0;
+}
+
+void CQuickTapPopupWnd::ThumbWorkerLoop()
+{
+	while (!m_stopThumbThread)
+	{
+		QuickTapThumbJob job = {};
+		bool hasJob = false;
+
+		::EnterCriticalSection(&m_thumbLock);
+		if (!m_pendingThumbJobs.empty())
+		{
+			job = m_pendingThumbJobs.front();
+			m_pendingThumbJobs.pop_front();
+			hasJob = true;
+		}
+		::LeaveCriticalSection(&m_thumbLock);
+
+		if (!hasJob)
+		{
+			::WaitForSingleObject(m_thumbWakeEvent, INFINITE);
+			continue;
+		}
+
+		if (m_stopThumbThread)
+			break;
+
+		QuickTapThumbResult res = LoadThumbnailBlocking(job);
+
+		::EnterCriticalSection(&m_thumbLock);
+		m_inFlightThumbIds.erase(job.clipId);
+		if (m_stopThumbThread)
+		{
+			if (res.hThumb != NULL)
+			{
+				::DeleteObject(res.hThumb);
+			}
+			::LeaveCriticalSection(&m_thumbLock);
+			break;
+		}
+		m_completedThumbs.push_back(res);
+		::LeaveCriticalSection(&m_thumbLock);
+
+		if (::IsWindow(m_hWnd))
+		{
+			::PostMessage(m_hWnd, WM_QUICKTAP_THUMB_READY, 0, 0);
+		}
+	}
 }
 
 int CQuickTapPopupWnd::ScaleDpi(int val) const
@@ -220,38 +379,71 @@ void CQuickTapPopupWnd::LoadItems()
 
 	try
 	{
+		struct RawClipRow
+		{
+			int clipId;
+			CString mText;
+			__int64 dateCopied;
+			__int64 datePasted;
+		};
+
+		std::vector<RawClipRow> rawRows;
+		rawRows.reserve(160);
+		CString idList;
+		idList.Preallocate(1024);
+
 		CppSQLite3Query q = theApp.m_db.execQuery(
 			_T("SELECT lID, mText, lDate, lastPasteDate FROM Main WHERE bIsGroup = 0 ORDER BY clipOrder DESC LIMIT 160"));
 
-		while (!q.eof() && (int)m_items.size() < maxItems)
+		while (!q.eof())
 		{
-			int clipId = q.getIntField(_T("lID"));
-			CString mText = q.getStringField(_T("mText"));
-			__int64 dateCopied = q.getInt64Field(_T("lDate"));
-			__int64 datePasted = q.getInt64Field(_T("lastPasteDate"));
+			RawClipRow row;
+			row.clipId = q.getIntField(_T("lID"));
+			row.mText = q.getStringField(_T("mText"));
+			row.dateCopied = q.getInt64Field(_T("lDate"));
+			row.datePasted = q.getInt64Field(_T("lastPasteDate"));
 
-			bool hasImage = false;
-			bool hasHDrop = false;
-			bool hasText = false;
+			if (!idList.IsEmpty())
+			{
+				idList.AppendChar(_T(','));
+			}
+			CString idStr;
+			idStr.Format(_T("%d"), row.clipId);
+			idList.Append(idStr);
 
+			rawRows.push_back(row);
+			q.nextRow();
+		}
+
+		// Batch-query clipboard formats for all candidate clips in 1 query (eliminates N+1 SQLite queries)
+		static const unsigned char FMT_IMAGE = 1;
+		static const unsigned char FMT_HDROP = 2;
+		static const unsigned char FMT_TEXT  = 4;
+		std::unordered_map<int, unsigned char> formatFlags;
+		formatFlags.reserve(rawRows.size() * 2);
+
+		if (!idList.IsEmpty())
+		{
 			try
 			{
-				CppSQLite3Query qFmt = theApp.m_db.execQueryEx(
-					_T("SELECT strClipBoardFormat FROM Data WHERE lParentID = %d"), clipId);
+				CString fmtSql;
+				fmtSql.Format(_T("SELECT lParentID, strClipBoardFormat FROM Data WHERE lParentID IN (%s)"), (LPCTSTR)idList);
+				CppSQLite3Query qFmt = theApp.m_db.execQuery(fmtSql);
 				while (!qFmt.eof())
 				{
+					int parentId = qFmt.getIntField(_T("lParentID"));
 					CString fmt = qFmt.getStringField(_T("strClipBoardFormat"));
 					if (fmt.CompareNoCase(_T("CF_DIB")) == 0 || fmt.CompareNoCase(_T("PNG")) == 0)
 					{
-						hasImage = true;
+						formatFlags[parentId] |= FMT_IMAGE;
 					}
 					else if (fmt.CompareNoCase(_T("CF_HDROP")) == 0)
 					{
-						hasHDrop = true;
+						formatFlags[parentId] |= FMT_HDROP;
 					}
 					else if (fmt.CompareNoCase(_T("CF_UNICODETEXT")) == 0 || fmt.CompareNoCase(_T("CF_TEXT")) == 0)
 					{
-						hasText = true;
+						formatFlags[parentId] |= FMT_TEXT;
 					}
 					qFmt.nextRow();
 				}
@@ -259,10 +451,28 @@ void CQuickTapPopupWnd::LoadItems()
 			catch (...)
 			{
 			}
+		}
+
+		for (size_t r = 0; r < rawRows.size() && (int)m_items.size() < maxItems; ++r)
+		{
+			const RawClipRow& row = rawRows[r];
+			const int clipId = row.clipId;
+			const CString& mText = row.mText;
+
+			unsigned char flags = 0;
+			std::unordered_map<int, unsigned char>::const_iterator itFmt = formatFlags.find(clipId);
+			if (itFmt != formatFlags.end())
+			{
+				flags = itFmt->second;
+			}
+
+			const bool hasImage = (flags & FMT_IMAGE) != 0;
+			const bool hasHDrop = (flags & FMT_HDROP) != 0;
+			const bool hasText  = (flags & FMT_TEXT)  != 0;
 
 			QuickTapItem item;
 			item.clipId = clipId;
-			item.wasPasted = (dateCopied != datePasted);
+			item.wasPasted = (row.dateCopied != row.datePasted);
 
 			if (hasHDrop)
 			{
@@ -298,6 +508,7 @@ void CQuickTapPopupWnd::LoadItems()
 					item.kind = QT_ITEM_IMAGE_FILE;
 					item.badgeText = _T("图");
 					CString firstPath = paths[0];
+					item.imageFilePath = firstPath;
 					int slash = max(firstPath.ReverseFind(_T('\\')), firstPath.ReverseFind(_T('/')));
 					CString fileName = (slash >= 0) ? firstPath.Mid(slash + 1) : firstPath;
 					if (paths.size() > 1)
@@ -313,7 +524,6 @@ void CQuickTapPopupWnd::LoadItems()
 				{
 					if (textAndImageOnly)
 					{
-						q.nextRow();
 						continue;
 					}
 					item.kind = QT_ITEM_FILE;
@@ -362,7 +572,6 @@ void CQuickTapPopupWnd::LoadItems()
 			}
 
 			m_items.push_back(item);
-			q.nextRow();
 		}
 	}
 	catch (CppSQLite3Exception& e)
@@ -371,28 +580,29 @@ void CQuickTapPopupWnd::LoadItems()
 	}
 }
 
-void CQuickTapPopupWnd::LoadThumbnailForItem(QuickTapItem& item)
+QuickTapThumbResult CQuickTapPopupWnd::LoadThumbnailBlocking(const QuickTapThumbJob& job)
 {
-	if (item.kind != QT_ITEM_IMAGE || item.hThumb != NULL || item.imgWidth > 0)
-		return;
+	QuickTapThumbResult res = {};
+	res.clipId = job.clipId;
+	res.dpi = job.dpi;
 
 	try
 	{
 		CppSQLite3Query q = theApp.m_db.execQueryEx(
 			_T("SELECT strClipBoardFormat, ooData FROM Data WHERE lParentID = %d AND (strClipBoardFormat = 'PNG' OR strClipBoardFormat = 'CF_DIB') LIMIT 1"),
-			item.clipId);
+			job.clipId);
 		if (q.eof())
-			return;
+			return res;
 
 		CString fmt = q.getStringField(_T("strClipBoardFormat"));
 		int blobLen = 0;
 		const unsigned char* pBlob = q.getBlobField(_T("ooData"), blobLen);
 		if (pBlob == NULL || blobLen <= 0)
-			return;
+			return res;
 
 		HGLOBAL hMem = ::GlobalAlloc(GMEM_MOVEABLE, blobLen);
 		if (hMem == NULL)
-			return;
+			return res;
 		void* pDst = ::GlobalLock(hMem);
 		if (pDst != NULL)
 		{
@@ -413,19 +623,21 @@ void CQuickTapPopupWnd::LoadThumbnailForItem(QuickTapItem& item)
 
 		if (pBmp != NULL)
 		{
-			item.imgWidth = (int)pBmp->GetWidth();
-			item.imgHeight = (int)pBmp->GetHeight();
-			if (item.imgWidth > 0 && item.imgHeight > 0)
+			res.imgWidth = (int)pBmp->GetWidth();
+			res.imgHeight = (int)pBmp->GetHeight();
+			if (res.imgWidth > 0 && res.imgHeight > 0)
 			{
-				item.displayText.Format(_T("[图片] %d × %d"), item.imgWidth, item.imgHeight);
-
-				int thumbH = ScaleDpi(20);
-				int thumbW = max(ScaleDpi(20), min(ScaleDpi(44), (int)((double)item.imgWidth * thumbH / item.imgHeight)));
+				int thumbH = max(12, job.thumbH);
+				int maxThumbW = max(thumbH, job.maxThumbW);
+				int thumbW = max(thumbH, min(maxThumbW, (int)((double)res.imgWidth * thumbH / res.imgHeight)));
 				Gdiplus::Bitmap scaled(thumbW, thumbH, PixelFormat32bppPARGB);
 				Gdiplus::Graphics g(&scaled);
-				g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+				g.SetInterpolationMode(Gdiplus::InterpolationModeBilinear);
 				g.DrawImage(pBmp, 0, 0, thumbW, thumbH);
-				scaled.GetHBITMAP(Gdiplus::Color(0, 0, 0, 0), &item.hThumb);
+				if (scaled.GetHBITMAP(Gdiplus::Color(0, 0, 0, 0), &res.hThumb) == Gdiplus::Ok)
+				{
+					res.ok = true;
+				}
 			}
 			delete pBmp;
 		}
@@ -433,16 +645,123 @@ void CQuickTapPopupWnd::LoadThumbnailForItem(QuickTapItem& item)
 	catch (...)
 	{
 	}
+
+	return res;
 }
 
 void CQuickTapPopupWnd::EnsureCurrentPageThumbnails()
 {
 	int start = m_currentPage * ItemsPerPage();
 	int count = CurrentPageItemCount();
+	int thumbH = ScaleDpi(20);
+	int maxThumbW = ScaleDpi(44);
+	bool queuedAny = false;
+
 	for (int i = 0; i < count; ++i)
 	{
-		LoadThumbnailForItem(m_items[start + i]);
+		QuickTapItem& item = m_items[start + i];
+		if (item.kind != QT_ITEM_IMAGE)
+			continue;
+
+		std::unordered_map<int, QuickTapThumbCacheEntry>::iterator it = m_thumbCache.find(item.clipId);
+		if (it != m_thumbCache.end() && (it->second.failed || it->second.dpi == m_dpi))
+		{
+			it->second.lastUsed = ++m_thumbCacheTick;
+			if (!it->second.failed && it->second.imgWidth > 0 && it->second.imgHeight > 0)
+			{
+				item.imgWidth = it->second.imgWidth;
+				item.imgHeight = it->second.imgHeight;
+				item.displayText.Format(_T("[图片] %d × %d"), item.imgWidth, item.imgHeight);
+			}
+			continue;
+		}
+
+		// Apply cached dimensions immediately even if DPI changed and we're re-rendering in background
+		if (it != m_thumbCache.end() && !it->second.failed && it->second.imgWidth > 0 && it->second.imgHeight > 0)
+		{
+			item.imgWidth = it->second.imgWidth;
+			item.imgHeight = it->second.imgHeight;
+			item.displayText.Format(_T("[图片] %d × %d"), item.imgWidth, item.imgHeight);
+		}
+
+		StartThumbThreadIfNeeded();
+		::EnterCriticalSection(&m_thumbLock);
+		if (m_inFlightThumbIds.find(item.clipId) == m_inFlightThumbIds.end())
+		{
+			QuickTapThumbJob job;
+			job.clipId = item.clipId;
+			job.dpi = m_dpi;
+			job.thumbH = thumbH;
+			job.maxThumbW = maxThumbW;
+			m_pendingThumbJobs.push_back(job);
+			m_inFlightThumbIds.insert(item.clipId);
+			queuedAny = true;
+		}
+		::LeaveCriticalSection(&m_thumbLock);
 	}
+
+	if (queuedAny && m_thumbWakeEvent != NULL)
+	{
+		::SetEvent(m_thumbWakeEvent);
+	}
+}
+
+LRESULT CQuickTapPopupWnd::OnThumbReady(WPARAM /*wParam*/, LPARAM /*lParam*/)
+{
+	std::vector<QuickTapThumbResult> results;
+	::EnterCriticalSection(&m_thumbLock);
+	results.swap(m_completedThumbs);
+	::LeaveCriticalSection(&m_thumbLock);
+
+	if (results.empty())
+		return 0;
+
+	bool needRepaint = false;
+	int pageStart = m_currentPage * ItemsPerPage();
+	int pageEnd = pageStart + CurrentPageItemCount();
+
+	for (size_t i = 0; i < results.size(); ++i)
+	{
+		const QuickTapThumbResult& r = results[i];
+		QuickTapThumbCacheEntry& entry = m_thumbCache[r.clipId];
+		if (entry.hThumb != NULL)
+		{
+			::DeleteObject(entry.hThumb);
+			entry.hThumb = NULL;
+		}
+
+		entry.dpi = r.dpi;
+		entry.imgWidth = r.imgWidth;
+		entry.imgHeight = r.imgHeight;
+		entry.hThumb = r.hThumb;
+		entry.failed = !r.ok;
+		entry.lastUsed = ++m_thumbCacheTick;
+
+		for (size_t j = 0; j < m_items.size(); ++j)
+		{
+			if (m_items[j].clipId == r.clipId && m_items[j].kind == QT_ITEM_IMAGE)
+			{
+				if (r.ok && r.imgWidth > 0 && r.imgHeight > 0)
+				{
+					m_items[j].imgWidth = r.imgWidth;
+					m_items[j].imgHeight = r.imgHeight;
+					m_items[j].displayText.Format(_T("[图片] %d × %d"), r.imgWidth, r.imgHeight);
+				}
+				if ((int)j >= pageStart && (int)j < pageEnd)
+				{
+					needRepaint = true;
+				}
+			}
+		}
+	}
+
+	EvictThumbCacheIfNeeded();
+
+	if (needRepaint && IsPopupVisible())
+	{
+		Invalidate(FALSE);
+	}
+	return 0;
 }
 
 int CQuickTapPopupWnd::QueryMonitorDpi(HMONITOR hMon, HWND fallbackWnd)
@@ -625,6 +944,8 @@ void CQuickTapPopupWnd::ShowAtCaret(long triggerKey)
 
 void CQuickTapPopupWnd::HidePopup()
 {
+	CQuickTapImagePreviewWnd::HideShared(m_hWnd);
+	m_trackingMouseLeave = false;
 	if (m_pHook != NULL)
 	{
 		m_pHook->SetPopupVisible(false, NULL);
@@ -703,6 +1024,7 @@ void CQuickTapPopupWnd::HandleAction(WPARAM action)
 	case QT_ACT_PREV_PAGE:
 		if (m_currentPage > 0)
 		{
+			CQuickTapImagePreviewWnd::HideShared(m_hWnd);
 			m_currentPage--;
 			EnsureCurrentPageThumbnails();
 			m_selectedIndex = min(m_selectedIndex, max(0, CurrentPageItemCount() - 1));
@@ -712,6 +1034,7 @@ void CQuickTapPopupWnd::HandleAction(WPARAM action)
 	case QT_ACT_NEXT_PAGE:
 		if (m_currentPage + 1 < PageCount())
 		{
+			CQuickTapImagePreviewWnd::HideShared(m_hWnd);
 			m_currentPage++;
 			EnsureCurrentPageThumbnails();
 			m_selectedIndex = min(m_selectedIndex, max(0, CurrentPageItemCount() - 1));
@@ -920,6 +1243,18 @@ int CQuickTapPopupWnd::OnMouseActivate(CWnd* /*pDesktopWnd*/, UINT /*nHitTest*/,
 
 void CQuickTapPopupWnd::OnMouseMove(UINT /*nFlags*/, CPoint point)
 {
+	if (!m_trackingMouseLeave)
+	{
+		TRACKMOUSEEVENT tme = {};
+		tme.cbSize = sizeof(tme);
+		tme.dwFlags = TME_LEAVE;
+		tme.hwndTrack = m_hWnd;
+		if (::TrackMouseEvent(&tme))
+		{
+			m_trackingMouseLeave = true;
+		}
+	}
+
 	bool overSearch = (!m_rcSearchBtn.IsRectEmpty() && m_rcSearchBtn.PtInRect(point));
 	int row = overSearch ? -1 : HitTestRow(point);
 	if (row != m_hoverIndex || overSearch != m_hoverSearchBtn)
@@ -932,6 +1267,41 @@ void CQuickTapPopupWnd::OnMouseMove(UINT /*nFlags*/, CPoint point)
 		}
 		Invalidate(FALSE);
 	}
+
+	if (row >= 0)
+	{
+		int globalIndex = m_currentPage * ItemsPerPage() + row;
+		if (globalIndex >= 0 && globalIndex < (int)m_items.size())
+		{
+			const QuickTapItem& item = m_items[globalIndex];
+			if (item.kind == QT_ITEM_IMAGE || item.kind == QT_ITEM_IMAGE_FILE)
+			{
+				int padTop = ScaleDpi(6);
+				int rowH = ScaleDpi(28);
+				CRect rcClient;
+				GetClientRect(&rcClient);
+				CRect rcRow(ScaleDpi(4), padTop + row * rowH, rcClient.right - ScaleDpi(4), padTop + (row + 1) * rowH);
+				ClientToScreen(&rcRow);
+				CQuickTapImagePreviewWnd::GetShared().RequestPreview(
+					m_hWnd, item.clipId, item.imageFilePath, rcRow, m_hWnd);
+				return;
+			}
+		}
+	}
+
+	CQuickTapImagePreviewWnd::HideShared(m_hWnd);
+}
+
+void CQuickTapPopupWnd::OnMouseLeave()
+{
+	m_trackingMouseLeave = false;
+	if (m_hoverIndex != -1 || m_hoverSearchBtn)
+	{
+		m_hoverIndex = -1;
+		m_hoverSearchBtn = false;
+		Invalidate(FALSE);
+	}
+	CQuickTapImagePreviewWnd::HideShared(m_hWnd);
 }
 
 void CQuickTapPopupWnd::OnLButtonDown(UINT /*nFlags*/, CPoint point)
@@ -963,7 +1333,10 @@ BOOL CQuickTapPopupWnd::OnMouseWheel(UINT /*nFlags*/, short zDelta, CPoint /*pt*
 
 void CQuickTapPopupWnd::OnDestroy()
 {
+	CQuickTapImagePreviewWnd::HideShared(m_hWnd);
+	StopThumbThread();
 	ClearItems();
+	ClearThumbCache();
 	CWnd::OnDestroy();
 }
 
@@ -1043,15 +1416,16 @@ void CQuickTapPopupWnd::OnPaint()
 
 		int textLeft = rcBadge.right + ScaleDpi(6);
 
-		// Optional small thumbnail for clipboard images
-		if (item.hThumb != NULL)
+		// Optional small thumbnail for clipboard images (served from persistent LRU cache)
+		HBITMAP hThumb = (item.kind == QT_ITEM_IMAGE) ? FindCachedThumbnail(item.clipId) : NULL;
+		if (hThumb != NULL)
 		{
 			BITMAP bm = {};
-			if (::GetObject(item.hThumb, sizeof(bm), &bm) > 0)
+			if (::GetObject(hThumb, sizeof(bm), &bm) > 0)
 			{
 				CDC thumbDC;
 				thumbDC.CreateCompatibleDC(&memDC);
-				HGDIOBJ oldThumb = thumbDC.SelectObject(item.hThumb);
+				HGDIOBJ oldThumb = thumbDC.SelectObject(hThumb);
 				int thumbY = rcRow.top + (rowH - bm.bmHeight) / 2;
 				memDC.BitBlt(textLeft, thumbY, bm.bmWidth, bm.bmHeight, &thumbDC, 0, 0, SRCCOPY);
 				thumbDC.SelectObject(oldThumb);

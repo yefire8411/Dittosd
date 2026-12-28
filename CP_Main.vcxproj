@@ -706,6 +706,7 @@
     <ClCompile Include="src\QuickPaste.cpp" />
     <ClCompile Include="src\QuickPasteKeyboard.cpp" />
     <ClCompile Include="src\QuickTapHook.cpp" />
+    <ClCompile Include="src\QuickTapImagePreviewWnd.cpp" />
     <ClCompile Include="src\QuickTapPopupWnd.cpp" />
     <ClCompile Include="src\QuickTapUpdater.cpp" />
     <ClCompile Include="src\RecieveFile.cpp" />
@@ -922,6 +923,7 @@
     <ClInclude Include="src\QuickPaste.h" />
     <ClInclude Include="src\QuickPasteKeyboard.h" />
     <ClInclude Include="src\QuickTapHook.h" />
+    <ClInclude Include="src\QuickTapImagePreviewWnd.h" />
     <ClInclude Include="src\QuickTapPopupWnd.h" />
     <ClInclude Include="src\QuickTapUpdater.h" />
     <ClInclude Include="src\RecieveFile.h" />

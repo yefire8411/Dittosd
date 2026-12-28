@@ -4,6 +4,7 @@
 #include "stdafx.h"
 #include "CP_Main.h"
 #include "QListCtrl.h"
+#include "QuickTapImagePreviewWnd.h"
 #include "ProcessPaste.h"
 #include "BitmapHelper.h"
 #include "MainTableFunctions.h"
@@ -213,6 +214,7 @@ CQListCtrl::CQListCtrl()
 	m_showIfClipWasPasted = TRUE;
 	m_bShowTextForFirstTenHotKeys = true;
 	m_pToolTipActions = NULL;
+	m_trackingMouseLeave = false;
 }
 
 CQListCtrl::~CQListCtrl()
@@ -259,6 +261,7 @@ BEGIN_MESSAGE_MAP(CQListCtrl, CListCtrl)
 	ON_NOTIFY_REFLECT(LVN_KEYDOWN, OnKeydown)
 	ON_NOTIFY_REFLECT(NM_CUSTOMDRAW, OnCustomdrawList)
 	ON_WM_MOUSEMOVE()
+	ON_WM_MOUSELEAVE()
 	ON_WM_SYSKEYDOWN()
 	ON_WM_ERASEBKGND()
 	ON_WM_CREATE()
@@ -1521,6 +1524,8 @@ bool CQListCtrl::PostEventLoadedCheckDescription(int updatedRow)
 
 bool CQListCtrl::ShowFullDescription(bool bFromAuto, bool fromNextPrev)
 {
+	CQuickTapImagePreviewWnd::HideShared(GetSafeHwnd());
+
 	if (this->GetSelectedCount() == 0)
 	{
 		return false;
@@ -2060,6 +2065,7 @@ void CQListCtrl::SetLogFont(LOGFONT& font)
 
 void CQListCtrl::OnVScroll(UINT nSBCode, UINT nPos, CScrollBar* pScrollBar)
 {
+	CQuickTapImagePreviewWnd::HideShared(GetSafeHwnd());
 	CListCtrl::OnVScroll(nSBCode, nPos, pScrollBar);
 	
 	// Notify parent to update modern scrollbar
@@ -2093,6 +2099,7 @@ BOOL CQListCtrl::OnChildNotify(UINT message, WPARAM wParam, LPARAM lParam, LRESU
 
 BOOL CQListCtrl::OnItemDeleted(long lID)
 {
+	CQuickTapImagePreviewWnd::InvalidateSharedClipCache(lID);
 	BOOL bRet2 = m_RTFData.RemoveKey(lID);
 
 	return (bRet2);
@@ -2100,6 +2107,49 @@ BOOL CQListCtrl::OnItemDeleted(long lID)
 
 void CQListCtrl::OnMouseMove(UINT nFlags, CPoint point)
 {
+	if (!m_trackingMouseLeave)
+	{
+		TRACKMOUSEEVENT tme = {};
+		tme.cbSize = sizeof(tme);
+		tme.dwFlags = TME_LEAVE;
+		tme.hwndTrack = m_hWnd;
+		if (::TrackMouseEvent(&tme))
+		{
+			m_trackingMouseLeave = true;
+		}
+	}
+
+	if (IsToolTipWindowVisible())
+	{
+		CQuickTapImagePreviewWnd::HideShared(GetSafeHwnd());
+	}
+	else
+	{
+		LVHITTESTINFO hti = {};
+		hti.pt = point;
+		int row = HitTest(&hti);
+		if (row >= 0)
+		{
+			int clipId = (int)GetItemData(row);
+			CRect rcRow;
+			if (clipId > 0 && GetItemRect(row, &rcRow, LVIR_BOUNDS))
+			{
+				ClientToScreen(&rcRow);
+				HWND anchorHwnd = GetParent() ? GetParent()->GetSafeHwnd() : GetSafeHwnd();
+				CQuickTapImagePreviewWnd::GetShared().RequestPreview(
+					GetSafeHwnd(), clipId, _T(""), rcRow, anchorHwnd);
+			}
+			else
+			{
+				CQuickTapImagePreviewWnd::HideShared(GetSafeHwnd());
+			}
+		}
+		else
+		{
+			CQuickTapImagePreviewWnd::HideShared(GetSafeHwnd());
+		}
+	}
+
 	if (CGetSetOptions::m_showScrollBar == FALSE)
 	{
 		CRect crWindow;
@@ -2144,6 +2194,13 @@ void CQListCtrl::OnMouseMove(UINT nFlags, CPoint point)
 	CListCtrl::OnMouseMove(nFlags, point);
 }
 
+void CQListCtrl::OnMouseLeave()
+{
+	m_trackingMouseLeave = false;
+	CQuickTapImagePreviewWnd::HideShared(GetSafeHwnd());
+	CListCtrl::OnMouseLeave();
+}
+
 bool CQListCtrl::MouseInScrollBarArea(CRect crWindow, CPoint point)
 {
 	int scrollBarWidth = m_windowDpi->Scale(::GetSystemMetrics(SM_CXVSCROLL));
@@ -2184,6 +2241,9 @@ void CQListCtrl::SetSearchText(CString text)
 
 void CQListCtrl::HidePopup(bool checkShowPersistant)
 {
+	m_trackingMouseLeave = false;
+	CQuickTapImagePreviewWnd::HideShared(GetSafeHwnd());
+
 	if (VALID_TOOLTIP)
 	{
 		if (checkShowPersistant == false ||
