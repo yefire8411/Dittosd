@@ -5,6 +5,7 @@
 #include "QuickTapHook.h"
 #include <winhttp.h>
 #include <shellapi.h>
+#include <sddl.h>
 #include <string>
 #include <vector>
 
@@ -1087,16 +1088,157 @@ bool CQuickTapUpdater::RestartAsAdmin(HWND mainHwnd)
 	return false;
 }
 
+static CString EscapeXmlText(const CString& input)
+{
+	CString out;
+	out.Preallocate(input.GetLength() + 16);
+	for (int i = 0; i < input.GetLength(); ++i)
+	{
+		TCHAR ch = input[i];
+		switch (ch)
+		{
+		case _T('&'):  out += _T("&amp;"); break;
+		case _T('<'):  out += _T("&lt;"); break;
+		case _T('>'):  out += _T("&gt;"); break;
+		case _T('"'):  out += _T("&quot;"); break;
+		case _T('\''): out += _T("&apos;"); break;
+		default:       out.AppendChar(ch); break;
+		}
+	}
+	return out;
+}
+
+static CString GetCurrentUserSidString()
+{
+	CString sidStr;
+	HANDLE hToken = NULL;
+	if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &hToken))
+		return sidStr;
+
+	DWORD len = 0;
+	::GetTokenInformation(hToken, TokenUser, NULL, 0, &len);
+	if (len > 0)
+	{
+		std::vector<BYTE> buf(len);
+		if (::GetTokenInformation(hToken, TokenUser, buf.data(), len, &len))
+		{
+			TOKEN_USER* pUser = reinterpret_cast<TOKEN_USER*>(buf.data());
+			LPTSTR rawSid = NULL;
+			if (::ConvertSidToStringSid(pUser->User.Sid, &rawSid) && rawSid != NULL)
+			{
+				sidStr = rawSid;
+				::LocalFree(rawSid);
+			}
+		}
+	}
+	::CloseHandle(hToken);
+	return sidStr;
+}
+
 bool CQuickTapUpdater::SetAdminAutoStart(bool enable)
 {
 	TCHAR exePath[MAX_PATH] = {};
 	if (::GetModuleFileName(NULL, exePath, MAX_PATH) == 0)
 		return false;
 
+	CString tempXmlPath;
 	CString params;
 	if (enable)
 	{
-		params.Format(_T("/Create /TN \"DittosdAdminAutoStart\" /SC ONLOGON /RL HIGHEST /TR \"\\\"%s\\\"\" /F"), exePath);
+		TCHAR tempDir[MAX_PATH] = {};
+		if (::GetTempPath(MAX_PATH, tempDir) == 0)
+			return false;
+
+		tempXmlPath.Format(_T("%sdittosd_autostart_%lu.xml"), tempDir, ::GetCurrentProcessId());
+
+		CString exeStr(exePath);
+		CString workDir;
+		int slash = exeStr.ReverseFind(_T('\\'));
+		if (slash > 0)
+		{
+			workDir = exeStr.Left(slash);
+		}
+
+		CString userSid = GetCurrentUserSidString();
+		CString userIdTag;
+		if (!userSid.IsEmpty())
+		{
+			userIdTag.Format(_T("      <UserId>%s</UserId>\r\n"), (LPCTSTR)EscapeXmlText(userSid));
+		}
+
+		CString workDirTag;
+		if (!workDir.IsEmpty())
+		{
+			workDirTag.Format(_T("      <WorkingDirectory>%s</WorkingDirectory>\r\n"), (LPCTSTR)EscapeXmlText(workDir));
+		}
+
+		CString xml;
+		xml.Format(
+			_T("<?xml version=\"1.0\" encoding=\"UTF-16\"?>\r\n")
+			_T("<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">\r\n")
+			_T("  <RegistrationInfo>\r\n")
+			_T("    <Description>Start Dittosd with elevated privileges at logon without UAC prompt</Description>\r\n")
+			_T("  </RegistrationInfo>\r\n")
+			_T("  <Triggers>\r\n")
+			_T("    <LogonTrigger>\r\n")
+			_T("      <Enabled>true</Enabled>\r\n")
+			_T("    </LogonTrigger>\r\n")
+			_T("  </Triggers>\r\n")
+			_T("  <Principals>\r\n")
+			_T("    <Principal id=\"Author\">\r\n")
+			_T("%s")
+			_T("      <LogonType>InteractiveToken</LogonType>\r\n")
+			_T("      <RunLevel>HighestAvailable</RunLevel>\r\n")
+			_T("    </Principal>\r\n")
+			_T("  </Principals>\r\n")
+			_T("  <Settings>\r\n")
+			_T("    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>\r\n")
+			_T("    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>\r\n")
+			_T("    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>\r\n")
+			_T("    <AllowHardTerminate>true</AllowHardTerminate>\r\n")
+			_T("    <StartWhenAvailable>true</StartWhenAvailable>\r\n")
+			_T("    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>\r\n")
+			_T("    <IdleSettings>\r\n")
+			_T("      <StopOnIdleEnd>false</StopOnIdleEnd>\r\n")
+			_T("      <RestartOnIdle>false</RestartOnIdle>\r\n")
+			_T("    </IdleSettings>\r\n")
+			_T("    <AllowStartOnDemand>true</AllowStartOnDemand>\r\n")
+			_T("    <Enabled>true</Enabled>\r\n")
+			_T("    <Hidden>false</Hidden>\r\n")
+			_T("    <RunOnlyIfIdle>false</RunOnlyIfIdle>\r\n")
+			_T("    <WakeToRun>false</WakeToRun>\r\n")
+			_T("    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>\r\n")
+			_T("    <Priority>7</Priority>\r\n")
+			_T("  </Settings>\r\n")
+			_T("  <Actions Context=\"Author\">\r\n")
+			_T("    <Exec>\r\n")
+			_T("      <Command>%s</Command>\r\n")
+			_T("%s")
+			_T("    </Exec>\r\n")
+			_T("  </Actions>\r\n")
+			_T("</Task>\r\n"),
+			(LPCTSTR)userIdTag,
+			(LPCTSTR)EscapeXmlText(exeStr),
+			(LPCTSTR)workDirTag);
+
+		CStringW xmlW(xml);
+		HANDLE hXml = ::CreateFile(tempXmlPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+		if (hXml == INVALID_HANDLE_VALUE)
+			return false;
+
+		const WORD bom = 0xFEFF;
+		DWORD written = 0;
+		BOOL writeOk = ::WriteFile(hXml, &bom, sizeof(bom), &written, NULL) &&
+			::WriteFile(hXml, (LPCWSTR)xmlW, (DWORD)(xmlW.GetLength() * sizeof(wchar_t)), &written, NULL);
+		::CloseHandle(hXml);
+
+		if (!writeOk)
+		{
+			::DeleteFile(tempXmlPath);
+			return false;
+		}
+
+		params.Format(_T("/Create /TN \"DittosdAdminAutoStart\" /XML \"%s\" /F"), (LPCTSTR)tempXmlPath);
 	}
 	else
 	{
@@ -1112,7 +1254,11 @@ bool CQuickTapUpdater::SetAdminAutoStart(bool enable)
 	sei.nShow = SW_HIDE;
 
 	if (!::ShellExecuteEx(&sei))
+	{
+		if (!tempXmlPath.IsEmpty())
+			::DeleteFile(tempXmlPath);
 		return false;
+	}
 
 	DWORD exitCode = 1;
 	if (sei.hProcess != NULL)
@@ -1120,6 +1266,11 @@ bool CQuickTapUpdater::SetAdminAutoStart(bool enable)
 		::WaitForSingleObject(sei.hProcess, 15000);
 		::GetExitCodeProcess(sei.hProcess, &exitCode);
 		::CloseHandle(sei.hProcess);
+	}
+
+	if (!tempXmlPath.IsEmpty())
+	{
+		::DeleteFile(tempXmlPath);
 	}
 
 	if (exitCode == 0)
